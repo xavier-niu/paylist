@@ -520,6 +520,35 @@ func TestStatsUsualMedian(t *testing.T) {
 	}
 }
 
+// A capped average counts each value for at most so many times the median of
+// those that aren't 0, a refund as much the other way.
+func TestCappedMean(t *testing.T) {
+	// 27 days of 50 and one of 5,000: it counts as 150, where the plain
+	// average would be 226.79.
+	days := make([]float64, 28)
+	for i := range days {
+		days[i] = 50
+	}
+	days[9] = 5000
+	if m := CappedMean(days, 3); m != 53.57 {
+		t.Errorf("a big day: %v", m)
+	}
+	// Spent on 3 days of 28: they're the median's, and count as they are.
+	sparse := make([]float64, 28)
+	sparse[2], sparse[16], sparse[20] = 120, 35, 60.5
+	if m := CappedMean(sparse, 3); m != 7.7 {
+		t.Errorf("a few days: %v", m)
+	}
+	// A big refund counts for as much the other way.
+	days[9] = -5000
+	if m := CappedMean(days, 3); m != 42.86 {
+		t.Errorf("a big refund: %v", m)
+	}
+	if m := CappedMean(make([]float64, 7), 3); m != 0 {
+		t.Errorf("nothing: %v", m)
+	}
+}
+
 func TestStatsTrends(t *testing.T) {
 	ctx := context.Background()
 	st, u := newStore(t)

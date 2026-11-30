@@ -337,6 +337,53 @@ func mean(values []float64) float64 {
 	return math.Round(sum/float64(max(len(values), 1))*100) / 100
 }
 
+// DayTotals are the totals of the days from from to to, in order, 0 for a
+// day without entries.
+func (s *Store) DayTotals(ctx context.Context, ledgerID int64, from, to time.Time) ([]float64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT date, SUM(amount) FROM entries
+		WHERE ledger_id = ? AND date BETWEEN ? AND ? GROUP BY date`, ledgerID, from.Format(dateLayout), to.Format(dateLayout))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	byDay := map[string]float64{}
+	for rows.Next() {
+		var date string
+		var cents int64
+		if err := rows.Scan(&date, &cents); err != nil {
+			return nil, err
+		}
+		byDay[date] = fromCents(cents)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var out []float64
+	for t := from; !t.After(to); t = t.AddDate(0, 0, 1) {
+		out = append(out, byDay[t.Format(dateLayout)])
+	}
+	return out, nil
+}
+
+// CappedMean is the values' average, each counting for at most times the
+// median of those that aren't 0 (a refund, negative, as much the other way),
+// to the cent: a few far above the rest, such as a big purchase on a day,
+// count as somewhat above it, and the rest as they are, however few aren't 0.
+func CappedMean(values []float64, times float64) float64 {
+	var sizes []float64
+	for _, v := range values {
+		if v != 0 {
+			sizes = append(sizes, math.Abs(v))
+		}
+	}
+	limit := Median(sizes) * times
+	capped := make([]float64, len(values))
+	for i, v := range values {
+		capped[i] = math.Max(-limit, math.Min(v, limit))
+	}
+	return mean(capped)
+}
+
 // Median is the middle of the values (the mean of the two middle ones, for
 // an even number of them), to the cent; 0 for none.
 func Median(values []float64) float64 {

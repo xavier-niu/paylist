@@ -22,9 +22,10 @@ import (
 // ledger with the MCP tools that read it.
 
 const (
-	usualDays  = 28              // a daily report's usual day is the average of the days before, up to this many
+	usualDays  = 28              // a daily report's usual day is the capped average of the days before, up to this many
 	usualWeeks = 8               // and a weekly report's usual week the median of the weeks before
 	minDays    = 7               // fewer days than this before, and there's no usual day
+	dayCap     = 3               // and each day counts for at most this many times the median day with spending
 	maxMovers  = 3               // types named going each way
 	reportTime = 3 * time.Minute // for the AI suggestion, tools and all
 )
@@ -47,11 +48,11 @@ type reportLedger struct {
 	Total    float64            `json:"total"`
 	Count    int                `json:"count"`
 	ByType   []store.GroupTotal `json:"by_type"`
-	// What the period usually comes to: a day (the average of the days
-	// before, up to 28), a week (the median of the 8 before) or a month (the
-	// median of the 6 before); none without the history. For a week or a
-	// month, Average is the same ones' average, which a week or month far
-	// above the rest lifts.
+	// What the period usually comes to: a day (the average of up to 28 days
+	// before, each counting for at most 3 times the median day with
+	// spending), a week (the median of the 8 before) or a month (the median
+	// of the 6 before); none without the history. Average is the same ones'
+	// plain average, which a day, week or month far above the rest lifts.
 	Usual   *float64 `json:"usual,omitempty"`
 	Average *float64 `json:"average,omitempty"`
 	// Daily: the month up to the day, and what it usually is by then (and
@@ -275,12 +276,22 @@ func (s *Server) reportLedger(ctx context.Context, l *store.Ledger, period strin
 		if firstDay.After(start) {
 			start = firstDay
 		}
+		// Their average, each counting for at most dayCap times the median
+		// day with spending: a big purchase (or refund) counts as a busy day,
+		// rent as a few days' groceries, and a ledger spent on every week or
+		// two keeps its days as they are. (A median day would be next to
+		// nothing, as most days spend little.)
 		if n := int(to.Sub(start).Hours() / 24); n >= minDays {
-			before, err := st.Summarize(ctx, l.ID, day(start), day(to.AddDate(0, 0, -1)), false)
+			days, err := st.DayTotals(ctx, l.ID, start, to.AddDate(0, 0, -1))
 			if err != nil {
 				return nil, err
 			}
-			rl.Usual = ptr(math.Round(before.Total/float64(n)*100) / 100)
+			var all float64
+			for _, v := range days {
+				all += v
+			}
+			rl.Usual = ptr(store.CappedMean(days, dayCap))
+			rl.Average = ptr(math.Round(all/float64(len(days))*100) / 100)
 		}
 		// The month so far, against the usual by then, overall and by type.
 		stats, err := st.GetStats(ctx, l.ID, to.Format("2006-01"), 1, to)
@@ -534,7 +545,7 @@ func writeReport(rep *report, lang string) string {
 const (
 	suggestIntro = `You add a short paragraph to a spending report from Paylist, a personal spending tracker. The user reads the report in a chat app on their phone; your words come right after it, under "✨ AI suggestion".`
 
-	suggestFigures = `You get the report's figures as JSON. "note" is the report as the user sees it. "spent" and "usual" are the period's total and its usual one. For a week or a month, the usual is the median of those before, and "average" is their average: well above the usual, one or more of them were far above the rest (a holiday, a big purchase, a bill every few months), which list_entries can show. A month's "month_so_far_usually" and "month_so_far_average" are the same for the month so far. The types_higher_than_usual and types_lower_than_usual lists are the types well above or below their usual. "spent_by_type" is the period's spending by type, and "from" and "to" are its dates. Amounts are in the ledger's currency; a negative one is money back, such as a refund.`
+	suggestFigures = `You get the report's figures as JSON. "note" is the report as the user sees it. "spent" and "usual" are the period's total and its usual one. The usual leaves out what was far off the rest: for a day, it's the average of the days before, each counting for at most 3 times the median day with spending; for a week or a month, the median of those before. "average" is their plain average: well above the usual, one or more of them were far above the rest (a holiday, a big purchase, a bill every few months), which list_entries can show. A month's "month_so_far_usually" and "month_so_far_average" are the same for the month so far. The types_higher_than_usual and types_lower_than_usual lists are the types well above or below their usual. "spent_by_type" is the period's spending by type, and "from" and "to" are its dates. Amounts are in the ledger's currency; a negative one is money back, such as a refund.`
 
 	suggestRules = `# Rules
 
@@ -552,7 +563,7 @@ const (
 var suggestPrompts = map[string]string{
 	store.ReportDaily: `# The report
 
-A daily report: what was spent yesterday, against a usual day (the average of the 28 days before it); then the month so far, against what the months before had spent by the same day. Its types are the month so far's against their usual by then (types_higher_than_usual_this_month_so_far and types_lower_than_usual_this_month_so_far), as a single day is too little to judge a type by. "this_month" is how the month is going, up to yesterday: what it has spent, what it usually has by now and in all, where it ends if the rest goes as usual, and what is left to end it at its usual, over the days left.
+A daily report: what was spent yesterday, against a usual day (the average of the 28 days before it, each counting for at most 3 times the median day with spending, so that a day far above the rest doesn't lift it much); then the month so far, against what the months before had spent by the same day. Its types are the month so far's against their usual by then (types_higher_than_usual_this_month_so_far and types_lower_than_usual_this_month_so_far), as a single day is too little to judge a type by. "this_month" is how the month is going, up to yesterday: what it has spent, what it usually has by now and in all, where it ends if the rest goes as usual, and what is left to end it at its usual, over the days left.
 
 # What to write
 

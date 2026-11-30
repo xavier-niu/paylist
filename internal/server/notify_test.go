@@ -94,7 +94,9 @@ func TestReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := daily.Figures
-	if daily.From != "2026-11-24" || f.Total != 100 || f.Usual == nil || *f.Usual != 7.7 || *f.MonthToDate != 315.5 || daily.Suggestion != "" {
+	// Spent on 3 of the 28 days, none far above the others: the usual day
+	// is their plain average.
+	if daily.From != "2026-11-24" || f.Total != 100 || f.Usual == nil || *f.Usual != 7.7 || f.Average == nil || *f.Average != 7.7 || *f.MonthToDate != 315.5 || daily.Suggestion != "" {
 		t.Fatalf("daily: %+v %+v", daily, f)
 	}
 	// The month it's sent in (Sep and Oct before it, a usual ¥3,200 between them): ¥315.50
