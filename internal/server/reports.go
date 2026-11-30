@@ -23,7 +23,7 @@ import (
 
 const (
 	usualDays  = 28              // a daily report's usual day is the average of the days before, up to this many
-	usualWeeks = 8               // and a weekly report's usual week, of the weeks before
+	usualWeeks = 8               // and a weekly report's usual week the median of the weeks before
 	minDays    = 7               // fewer days than this before, and there's no usual day
 	maxMovers  = 3               // types named going each way
 	reportTime = 3 * time.Minute // for the AI suggestion, tools and all
@@ -47,12 +47,18 @@ type reportLedger struct {
 	Total    float64            `json:"total"`
 	Count    int                `json:"count"`
 	ByType   []store.GroupTotal `json:"by_type"`
-	// What the period usually comes to: a day (the days before, up to 28), a
-	// week (the 8 before) or a month (the 6 before); none without the history.
-	Usual *float64 `json:"usual,omitempty"`
-	// Daily: the month up to the day, and what it usually is by then.
-	MonthToDate      *float64 `json:"month_to_date,omitempty"`
-	UsualMonthToDate *float64 `json:"usual_month_to_date,omitempty"`
+	// What the period usually comes to: a day (the average of the days
+	// before, up to 28), a week (the median of the 8 before) or a month (the
+	// median of the 6 before); none without the history. For a week or a
+	// month, Average is the same ones' average, which a week or month far
+	// above the rest lifts.
+	Usual   *float64 `json:"usual,omitempty"`
+	Average *float64 `json:"average,omitempty"`
+	// Daily: the month up to the day, and what it usually is by then (and
+	// on average).
+	MonthToDate        *float64 `json:"month_to_date,omitempty"`
+	UsualMonthToDate   *float64 `json:"usual_month_to_date,omitempty"`
+	AverageMonthToDate *float64 `json:"average_month_to_date,omitempty"`
 	// The types well above and below their usual (for a daily report, over
 	// the month so far), furthest first.
 	Higher []typeChange `json:"higher"`
@@ -127,7 +133,7 @@ func (s *Server) yearView(ctx context.Context, ledgerID int64, month time.Time) 
 		}
 	}
 	if prev.Total > 0 {
-		v.Higher, v.Lower = movers(cur.ByType, prev.ByType, prev.Total)
+		v.Higher, v.Lower = movers(cur.ByType, prev.ByType, prev.Total, 0)
 	}
 	return v, nil
 }
@@ -162,13 +168,20 @@ func (s *Server) monthPace(ctx context.Context, ledgerID int64, today time.Time)
 		return nil, err
 	}
 	r := func(v float64) float64 { return math.Round(v*100) / 100 }
+	// The rest of the month as usual: the median of what the months before
+	// spent from this day on (the usuals are medians: one taken from the
+	// other could even fall below 0).
+	rest := make([]float64, min(len(whole.UsualTotals), len(byNow.UsualTotals)))
+	for i := range rest {
+		rest[i] = whole.UsualTotals[i] - byNow.UsualTotals[i]
+	}
 	return &monthPace{
 		Month:       month,
 		SoFar:       byNow.ToDate,
-		UsualByNow:  byNow.AvgToDate,
-		UsualMonth:  whole.AvgToDate,
-		Estimate:    r(byNow.ToDate + whole.AvgToDate - byNow.AvgToDate),
-		LeftAtUsual: r(whole.AvgToDate - byNow.ToDate),
+		UsualByNow:  byNow.UsualToDate,
+		UsualMonth:  whole.UsualToDate,
+		Estimate:    r(byNow.ToDate + store.Median(rest)),
+		LeftAtUsual: r(whole.UsualToDate - byNow.ToDate),
 		DaysLeft:    last.Day() - d.Day() + 1,
 	}, nil
 }
@@ -276,8 +289,8 @@ func (s *Server) reportLedger(ctx context.Context, l *store.Ledger, period strin
 		}
 		rl.MonthToDate = &stats.ToDate
 		if stats.AvgMonths > 0 {
-			rl.UsualMonthToDate = &stats.AvgToDate
-			rl.Higher, rl.Lower = movers(stats.ByTypeToDate, stats.TypeAvg, stats.AvgToDate)
+			rl.UsualMonthToDate, rl.AverageMonthToDate = &stats.UsualToDate, &stats.AvgToDate
+			rl.Higher, rl.Lower = movers(stats.ByTypeToDate, stats.TypeUsual, stats.UsualToDate, stats.AvgMonths)
 		}
 	case store.ReportWeekly:
 		// A usual week: the whole weeks before, since the first entry.
@@ -286,44 +299,42 @@ func (s *Server) reportLedger(ctx context.Context, l *store.Ledger, period strin
 			n++
 		}
 		if n > 0 {
-			// Each week's by type: a type in fewer than half of them (rent,
-			// paid once a month) comes and goes, so isn't named for it.
-			var total float64
-			byType := map[string]*store.GroupTotal{}
-			weeks := map[string]int{}
-			var order []string
+			// The median week, overall and by type (a week without it
+			// counting as 0), so that a week far off the others doesn't
+			// move it; each type with the weeks it was spent in.
+			totals := make([]float64, n)
+			byType := map[string][]float64{}
+			var types []store.GroupTotal
 			for i := 1; i <= n; i++ {
 				w := from.AddDate(0, 0, -7*i)
 				ws, err := st.Summarize(ctx, l.ID, day(w), day(w.AddDate(0, 0, 6)), false)
 				if err != nil {
 					return nil, err
 				}
-				total += ws.Total
+				totals[i-1] = ws.Total
 				for _, g := range ws.ByType {
 					if byType[g.Name] == nil {
-						byType[g.Name] = &store.GroupTotal{Name: g.Name, Color: g.Color}
-						order = append(order, g.Name)
+						byType[g.Name] = make([]float64, n)
+						types = append(types, store.GroupTotal{Name: g.Name, Color: g.Color})
 					}
-					byType[g.Name].Total += g.Total
-					weeks[g.Name]++
+					byType[g.Name][i-1] = g.Total
 				}
 			}
-			usual := math.Round(total/float64(n)*100) / 100
-			rl.Usual = &usual
-			var avg, now []store.GroupTotal
-			for _, name := range order {
-				if weeks[name]*2 >= n {
-					g := *byType[name]
-					g.Total = math.Round(g.Total/float64(n)*100) / 100
-					avg = append(avg, g)
+			var all float64
+			for _, v := range totals {
+				all += v
+			}
+			usual, average := store.Median(totals), math.Round(all/float64(n)*100)/100
+			rl.Usual, rl.Average = &usual, &average
+			for k := range types {
+				types[k].Total = store.Median(byType[types[k].Name])
+				for _, v := range byType[types[k].Name] {
+					if v != 0 {
+						types[k].Months++
+					}
 				}
 			}
-			for _, g := range sum.ByType {
-				if byType[g.Name] == nil || weeks[g.Name]*2 >= n {
-					now = append(now, g)
-				}
-			}
-			rl.Higher, rl.Lower = movers(now, avg, usual)
+			rl.Higher, rl.Lower = movers(sum.ByType, types, usual, n)
 		}
 	case store.ReportMonthly:
 		stats, err := st.GetStats(ctx, l.ID, from.Format("2006-01"), 1, today)
@@ -331,8 +342,8 @@ func (s *Server) reportLedger(ctx context.Context, l *store.Ledger, period strin
 			return nil, err
 		}
 		if stats.AvgMonths > 0 {
-			rl.Usual = &stats.AvgToDate
-			rl.Higher, rl.Lower = movers(sum.ByType, stats.TypeAvg, stats.AvgToDate)
+			rl.Usual, rl.Average = &stats.UsualToDate, &stats.AvgToDate
+			rl.Higher, rl.Lower = movers(sum.ByType, stats.TypeUsual, stats.UsualToDate, stats.AvgMonths)
 		}
 	}
 	return rl, nil
@@ -341,16 +352,27 @@ func (s *Server) reportLedger(ctx context.Context, l *store.Ledger, period strin
 func ptr[T any](v T) *T { return &v }
 
 // movers are the types well above their usual (by a quarter, and by 5% of the
-// usual total) and those well below, the furthest first.
-func movers(now, usual []store.GroupTotal, usualTotal float64) (higher, lower []typeChange) {
+// usual total) and those well below, the furthest first. A type spent in
+// fewer than half of the usual's periods (its Months, of periods: rent paid
+// once a month, against weeks; insurance every few months) comes and goes,
+// so isn't named for it.
+func movers(now, usual []store.GroupTotal, usualTotal float64, periods int) (higher, lower []typeChange) {
 	higher, lower = []typeChange{}, []typeChange{}
 	least := math.Max(1, usualTotal*0.05)
 	was := map[string]float64{}
+	irregular := map[string]bool{}
 	for _, g := range usual {
+		if g.Months > 0 && g.Months*2 < periods {
+			irregular[g.Name] = true
+			continue
+		}
 		was[g.Name] = g.Total
 	}
 	seen := map[string]bool{}
 	for _, g := range now {
+		if irregular[g.Name] {
+			continue
+		}
 		seen[g.Name] = true
 		u := was[g.Name]
 		switch {
@@ -512,7 +534,7 @@ func writeReport(rep *report, lang string) string {
 const (
 	suggestIntro = `You add a short paragraph to a spending report from Paylist, a personal spending tracker. The user reads the report in a chat app on their phone; your words come right after it, under "✨ AI suggestion".`
 
-	suggestFigures = `You get the report's figures as JSON. "note" is the report as the user sees it. "spent" and "usual" are the period's total and its usual one. The types_higher_than_usual and types_lower_than_usual lists are the types well above or below their usual. "spent_by_type" is the period's spending by type, and "from" and "to" are its dates. Amounts are in the ledger's currency; a negative one is money back, such as a refund.`
+	suggestFigures = `You get the report's figures as JSON. "note" is the report as the user sees it. "spent" and "usual" are the period's total and its usual one. For a week or a month, the usual is the median of those before, and "average" is their average: well above the usual, one or more of them were far above the rest (a holiday, a big purchase, a bill every few months), which list_entries can show. A month's "month_so_far_usually" and "month_so_far_average" are the same for the month so far. The types_higher_than_usual and types_lower_than_usual lists are the types well above or below their usual. "spent_by_type" is the period's spending by type, and "from" and "to" are its dates. Amounts are in the ledger's currency; a negative one is money back, such as a refund.`
 
 	suggestRules = `# Rules
 
@@ -545,7 +567,7 @@ list_entries with yesterday's date shows what was bought; with a type and the mo
 
 	store.ReportWeekly: `# The report
 
-A weekly report, sent on Monday: what was spent last week (Monday to Sunday), overall and by type, against a usual week (the average of up to 8 weeks before). Types that come and go, such as rent paid once a month, are left out of the types compared.
+A weekly report, sent on Monday: what was spent last week (Monday to Sunday), overall and by type, against a usual week (the median of up to 8 weeks before, so that a week far off the rest doesn't move it). Types that come and go, such as rent paid once a month, are left out of the types compared.
 
 A week is also part of a month, and a few heavy weeks can push the month over its usual even when no single week looks alarming. "this_month" is how the month this report is sent in is going, up to yesterday: what it has spent, what it usually has by now and in all, where it ends if the rest goes as usual, and what is left to end it at its usual, over the days left.
 
@@ -563,7 +585,7 @@ list_entries with last week's dates, and a type, shows the entries behind a chan
 
 	store.ReportMonthly: `# The report
 
-A monthly report, sent on the 1st: what was spent last month, overall and by type, against a usual month (the average of up to 6 months before).
+A monthly report, sent on the 1st: what was spent last month, overall and by type, against a usual month (the median of up to 6 months before, so that a month far off the rest doesn't move it). Types spent in fewer than half of those months, such as a bill paid every few months, are left out of the types compared.
 
 "this_year" sets the month in its year: what the year has spent from January up to last month, against last year's same months (last_year_same_months, when there were any); its average month, over the months since the first with spending (months_with_spending); where last month ranks among them by spending (last_month_rank, 1 the most); and the types well above or below last year's same months.
 
@@ -629,10 +651,16 @@ func reportFacts(rep *report) map[string]any {
 		f["usual"] = m(*l.Usual)
 		f["against_usual"] = verdict("en", l.Total, *l.Usual)
 	}
+	if l.Average != nil {
+		f["average"] = m(*l.Average)
+	}
 	if l.MonthToDate != nil {
 		f["month_so_far"] = m(*l.MonthToDate)
 		if l.UsualMonthToDate != nil {
 			f["month_so_far_usually"] = m(*l.UsualMonthToDate)
+		}
+		if l.AverageMonthToDate != nil {
+			f["month_so_far_average"] = m(*l.AverageMonthToDate)
 		}
 	}
 	changes := func(cs []typeChange) []map[string]string {

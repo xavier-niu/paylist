@@ -34,13 +34,15 @@ function Change({ now, before }: { now: number; before: number }) {
   )
 }
 
-type TypeRow = { name: string; color: string; now: number; usual: number; diff: number; spark: number[] }
+type TypeRow = { name: string; color: string; now: number; usual: number; diff: number; spark: number[]; months?: number; irregular?: boolean }
 
 /**
- * Each type this month against its usual month (the average of the months
+ * Each type this month against its usual month (the median of the months
  * before, counted the same way), in the ledger's order of types, with the
  * furthest above it named at the top: where the spending grew, so where to
- * look to spend less next month.
+ * look to spend less next month. A type spent in fewer than half of those
+ * months (a bill every few months) comes and goes: it has no usual to be
+ * above, so it's shown as such, and isn't named.
  */
 export function UsualCard({ stats, currency, onPickType }: { stats: Stats; currency: string; onPickType: (name: string, color: string) => void }) {
   const { options } = useApp()
@@ -48,9 +50,11 @@ export function UsualCard({ stats, currency, onPickType }: { stats: Stats; curre
     const out = new Map<string, TypeRow>()
     const spark = new Map(stats.type_monthly.map((s) => [s.name, s.totals]))
     for (const g of stats.by_type_to_date) out.set(g.name, { name: g.name, color: g.color, now: g.total, usual: 0, diff: 0, spark: [] })
-    for (const g of stats.type_avg) {
+    for (const g of stats.type_usual) {
       const r = out.get(g.name) ?? { name: g.name, color: g.color, now: 0, usual: 0, diff: 0, spark: [] }
       r.usual = g.total
+      r.months = g.months
+      r.irregular = !!g.months && g.months * 2 < stats.avg_months
       out.set(g.name, r)
     }
     return [...out.values()]
@@ -67,14 +71,14 @@ export function UsualCard({ stats, currency, onPickType }: { stats: Stats; curre
   }, [rows, options.types])
   if (stats.avg_months === 0 || rows.length === 0) return null
   // Worth a look: well above the usual, by share and by amount.
-  const floor = Math.max(1, stats.avg_to_date * 0.01)
+  const floor = Math.max(1, stats.usual_to_date * 0.01)
   const above = rows
-    .filter((r) => r.diff >= floor && (r.usual === 0 || r.diff / r.usual >= 0.1))
+    .filter((r) => !r.irregular && r.diff >= floor && (r.usual === 0 || r.diff / r.usual >= 0.1))
     .sort((a, b) => b.diff - a.diff)
     .slice(0, 3)
   const usualTitle = stats.compare_day
-    ? tn(stats.avg_months, "The month before, days 1–{d}", "The average of the {n} months before, days 1–{d} of each", { d: stats.compare_day })
-    : tn(stats.avg_months, "The month before", "The average of the {n} months before")
+    ? tn(stats.avg_months, "The month before, days 1–{d}", "The median of the {n} months before, days 1–{d} of each", { d: stats.compare_day })
+    : tn(stats.avg_months, "The month before", "The median of the {n} months before")
   const name = (r: TypeRow) => r.name || t("No type")
 
   return (
@@ -121,11 +125,17 @@ export function UsualCard({ stats, currency, onPickType }: { stats: Stats; curre
                 <td className="py-2 pr-3 text-right text-ink-2 tabular-nums max-sm:hidden">{money(r.usual, currency)}</td>
                 <td className="py-2 pr-3 text-right">
                   <span className="inline-flex items-center gap-2">
-                    <span className={cn("text-[12.5px] tabular-nums max-sm:hidden", r.diff > 0 ? "text-red" : r.diff < 0 ? "text-good" : "text-ink-2")}>
+                    <span className={cn("text-[12.5px] tabular-nums max-sm:hidden", r.irregular ? "text-ink-2" : r.diff > 0 ? "text-red" : r.diff < 0 ? "text-good" : "text-ink-2")}>
                       {r.diff > 0 ? "+" : r.diff < 0 ? "−" : ""}
                       {money(Math.abs(r.diff), currency)}
                     </span>
-                    <Change now={r.now} before={r.usual} />
+                    {r.irregular ? (
+                      <span className="delta cursor-help bg-wash text-ink-2" title={t("Spent in {m} of the {n} months before", { m: String(r.months), n: String(stats.avg_months) })}>
+                        {t("Now and then")}
+                      </span>
+                    ) : (
+                      <Change now={r.now} before={r.usual} />
+                    )}
                   </span>
                 </td>
                 <td className="py-2 max-md:hidden">

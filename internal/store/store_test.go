@@ -474,6 +474,52 @@ func TestLedgersMigration(t *testing.T) {
 	}
 }
 
+// The usual is the median month: a month far above the others, or a bill
+// paid once, doesn't lift it.
+func TestStatsUsualMedian(t *testing.T) {
+	ctx := context.Background()
+	st, u := newStore(t)
+	L := personal(t, st, u)
+	if _, err := st.CreateEntries(ctx, L, []EntryInput{
+		entry("Groceries", "Food", 100, "2026-06-05", ""),
+		entry("Groceries", "Food", 110, "2026-07-05", ""),
+		entry("Insurance", "Insurance", 600, "2026-07-20", ""),
+		entry("Groceries", "Food", 90, "2026-08-05", ""),
+		entry("Banquet", "Food", 910, "2026-08-25", ""), // a month of 1,000
+		entry("Groceries", "Food", 90, "2026-09-05", ""),
+		entry("Groceries", "Food", 105, "2026-10-05", ""),
+		entry("Groceries", "Food", 95, "2026-11-05", ""),
+		entry("Groceries", "Food", 120, "2026-12-05", ""),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// December, whole: June to November cost 100, 710, 1000, 90, 105 and 95,
+	// so a usual month is (100 + 105) / 2, where their average is 350.
+	s, err := st.GetStats(ctx, L, "2026-12", 1, time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.AvgMonths != 6 || s.UsualToDate != 102.5 || s.AvgToDate != 350 || fmt.Sprint(s.UsualTotals) != "[95 105 90 1000 710 100]" {
+		t.Errorf("usual: %d months, %v (average %v) of %v", s.AvgMonths, s.UsualToDate, s.AvgToDate, s.UsualTotals)
+	}
+	// Food's usual is the median of 100, 110, 1000, 90, 105 and 95, and
+	// insurance, paid in one month of six, has none; on average, they're
+	// 250 and 100.
+	if len(s.TypeUsual) != 2 || s.TypeUsual[0] != (GroupTotal{Name: "Food", Color: s.TypeUsual[0].Color, Total: 102.5, Count: 1, Months: 6}) ||
+		s.TypeUsual[1].Name != "Insurance" || s.TypeUsual[1].Total != 0 || s.TypeUsual[1].Months != 1 {
+		t.Errorf("usual by type: %+v", s.TypeUsual)
+	}
+	if len(s.TypeAvg) != 2 || s.TypeAvg[0].Name != "Food" || s.TypeAvg[0].Total != 250 || s.TypeAvg[1].Total != 100 || s.TypeAvg[1].Months != 1 {
+		t.Errorf("average by type: %+v", s.TypeAvg)
+	}
+	if m := Median([]float64{3, 1, 2}); m != 2 {
+		t.Errorf("median of three: %v", m)
+	}
+	if m := Median(nil); m != 0 {
+		t.Errorf("median of none: %v", m)
+	}
+}
+
 func TestStatsTrends(t *testing.T) {
 	ctx := context.Background()
 	st, u := newStore(t)
@@ -505,24 +551,31 @@ func TestStatsTrends(t *testing.T) {
 		t.Errorf("by type to date: %+v (whole month %+v)", s.ByTypeToDate, s.ByType)
 	}
 	// The usual: the months since the first entry (Mar 2025), at most six,
-	// each up to the 10th: May to October 2026 hold Food 60 (Oct 3) and
-	// Transport 7 (Oct 4) up to then, so a usual month to date is 10 and 1.17.
-	avg := map[string]float64{}
-	for _, g := range s.TypeAvg {
-		avg[g.Name] = g.Total
+	// each up to the 10th: of May to October 2026, only October holds
+	// anything by then (Food 60, Transport 7), so a usual month has none,
+	// and their average is 10 and 1.17.
+	usual, avg := map[string]GroupTotal{}, map[string]GroupTotal{}
+	for _, g := range s.TypeUsual {
+		usual[g.Name] = g
 	}
-	if s.AvgMonths != 6 || s.AvgToDate != 11.17 || avg["Food"] != 10 || avg["Transport"] != 1.17 {
-		t.Errorf("usual: %d months, %v, %+v", s.AvgMonths, s.AvgToDate, s.TypeAvg)
+	for _, g := range s.TypeAvg {
+		avg[g.Name] = g
+	}
+	if s.AvgMonths != 6 || s.UsualToDate != 0 || usual["Food"].Total != 0 || usual["Food"].Months != 1 || usual["Transport"].Months != 1 {
+		t.Errorf("usual: %d months, %v, %+v", s.AvgMonths, s.UsualToDate, s.TypeUsual)
+	}
+	if s.AvgToDate != 11.17 || avg["Food"].Total != 10 || avg["Transport"].Total != 1.17 || avg["Food"].Months != 1 {
+		t.Errorf("average: %v, %+v", s.AvgToDate, s.TypeAvg)
 	}
 	// Early on, only the months since the first entry count, and a past
-	// month's are whole: May 2025's usual is March (30) and April (0).
+	// month's are whole: May 2025's usual is between March (30) and April (0).
 	may, _ := st.GetStats(ctx, L, "2025-05", 3, time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC))
-	if may.AvgMonths != 2 || may.AvgToDate != 15 || len(may.TypeAvg) != 1 || may.TypeAvg[0].Total != 15 {
+	if may.AvgMonths != 2 || may.UsualToDate != 15 || may.AvgToDate != 15 || len(may.TypeUsual) != 1 || may.TypeUsual[0].Total != 15 || may.TypeUsual[0].Months != 1 {
 		t.Errorf("young usual: %d months, %v, %+v", may.AvgMonths, may.AvgToDate, may.TypeAvg)
 	}
 	// Nothing before the first entry: no usual yet.
 	mar, _ := st.GetStats(ctx, L, "2025-03", 3, time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC))
-	if mar.AvgMonths != 0 || len(mar.TypeAvg) != 0 {
+	if mar.AvgMonths != 0 || len(mar.TypeUsual) != 0 || len(mar.TypeAvg) != 0 {
 		t.Errorf("no usual: %+v", mar)
 	}
 	// The year: all of it, to date against the same day last year, month by month.

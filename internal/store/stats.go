@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"time"
 )
@@ -28,14 +29,24 @@ type Stats struct {
 	Monthly    []MonthTotal `json:"monthly"` // the last N months up to Month, oldest first
 	// Each type over the same months as Monthly.
 	TypeMonthly []TypeSeries `json:"type_monthly"`
-	// What's usual: the average month over the AvgMonths months before Month
+	// What's usual: the median month of the AvgMonths months before Month
 	// (up to UsualMonths, from the first with entries), each counted up to
 	// CompareDay like ToDate (whole months for a past month), for all
-	// spending and for each type. Against it, ToDate and ByType show what's
-	// running above or below the usual.
-	AvgMonths int          `json:"avg_months"`
-	AvgToDate float64      `json:"avg_to_date"`
-	TypeAvg   []GroupTotal `json:"type_avg"`
+	// spending and for each type (a month without it counting as 0). The
+	// median, so that a month or two far off the others doesn't move it:
+	// against it, ToDate and ByTypeToDate show what's running above or below
+	// the usual. Beside it, the same months' average, which they do lift: far
+	// above the usual, some months were far above the rest. In TypeUsual and
+	// TypeAvg, Months is how many of the months a type was spent in: in fewer
+	// than half (a bill paid every few months), its usual is 0, and its
+	// spending comes and goes.
+	AvgMonths   int          `json:"avg_months"`
+	UsualToDate float64      `json:"usual_to_date"`
+	TypeUsual   []GroupTotal `json:"type_usual"`
+	AvgToDate   float64      `json:"avg_to_date"`
+	TypeAvg     []GroupTotal `json:"type_avg"`
+	// Each of those months' total, newest first: what the usual is the median of.
+	UsualTotals []float64 `json:"-"`
 	// ByType counted like ToDate: up to CompareDay, or the whole month.
 	ByTypeToDate []GroupTotal `json:"by_type_to_date"`
 	Year         YearStats    `json:"year"` // the year Month is in
@@ -77,6 +88,8 @@ type GroupTotal struct {
 	Color string  `json:"color"`
 	Total float64 `json:"total"`
 	Count int     `json:"count"`
+	// In Stats.TypeUsual and TypeAvg only: the months it was spent in.
+	Months int `json:"months,omitempty"`
 }
 
 type MonthTotal struct {
@@ -234,11 +247,12 @@ func (s *Store) GetStats(ctx context.Context, ledgerID int64, month string, mont
 	return st, nil
 }
 
-// usual fills in the average month before start, overall and by type: over
-// the UsualMonths months before it, or those since the ledger's first entry,
-// each up to st.CompareDay (or its last day, when shorter) when that's set.
+// usual fills in the median and the average month before start, overall and
+// by type: over the UsualMonths months before it, or those since the ledger's
+// first entry, each up to st.CompareDay (or its last day, when shorter) when
+// that's set.
 func (s *Store) usual(ctx context.Context, ledgerID int64, start time.Time, st *Stats, byType func(from, to string) ([]GroupTotal, error)) error {
-	st.TypeAvg = []GroupTotal{}
+	st.TypeUsual, st.TypeAvg = []GroupTotal{}, []GroupTotal{}
 	var firstDate sql.NullString
 	if err := s.db.QueryRowContext(ctx, `SELECT MIN(date) FROM entries WHERE ledger_id = ?`, ledgerID).Scan(&firstDate); err != nil {
 		return err
@@ -247,10 +261,7 @@ func (s *Store) usual(ctx context.Context, ledgerID int64, start time.Time, st *
 		return nil
 	}
 	firstMonth := firstDate.String[:7]
-	sums := map[string]*GroupTotal{}
-	var order []string
-	var all float64
-	n := 0
+	var months [][]GroupTotal
 	for i := 1; i <= UsualMonths; i++ {
 		ms := start.AddDate(0, -i, 0)
 		if ms.Format(monthLayout) < firstMonth {
@@ -264,31 +275,81 @@ func (s *Store) usual(ctx context.Context, ledgerID int64, start time.Time, st *
 		if err != nil {
 			return err
 		}
-		for _, g := range groups {
-			sg, ok := sums[g.Name]
-			if !ok {
-				sg = &GroupTotal{Name: g.Name, Color: g.Color}
-				sums[g.Name] = sg
-				order = append(order, g.Name)
-			}
-			sg.Total += g.Total
-			sg.Count += g.Count
-			all += g.Total
-		}
-		n++
+		months = append(months, groups)
 	}
+	n := len(months)
 	if n == 0 {
 		return nil
 	}
-	st.AvgMonths = n
-	st.AvgToDate = math.Round(all/float64(n)*100) / 100
-	for _, name := range order {
-		g := *sums[name]
-		g.Total = math.Round(g.Total/float64(n)*100) / 100
-		st.TypeAvg = append(st.TypeAvg, g)
+	// Each type's total and count month by month, newest first; 0 in a month without it.
+	type series struct {
+		g              GroupTotal
+		totals, counts []float64
 	}
-	sort.SliceStable(st.TypeAvg, func(i, j int) bool { return st.TypeAvg[i].Total > st.TypeAvg[j].Total })
+	types := map[string]*series{}
+	var order []string
+	st.UsualTotals = make([]float64, n)
+	for i, groups := range months {
+		for _, g := range groups {
+			ts, ok := types[g.Name]
+			if !ok {
+				ts = &series{g: GroupTotal{Name: g.Name, Color: g.Color}, totals: make([]float64, n), counts: make([]float64, n)}
+				types[g.Name] = ts
+				order = append(order, g.Name)
+			}
+			ts.totals[i] += g.Total
+			ts.counts[i] += float64(g.Count)
+			st.UsualTotals[i] += g.Total
+		}
+	}
+	for i, v := range st.UsualTotals {
+		st.UsualTotals[i] = math.Round(v*100) / 100
+	}
+	st.AvgMonths = n
+	st.UsualToDate = Median(st.UsualTotals)
+	st.AvgToDate = mean(st.UsualTotals)
+	for _, name := range order {
+		ts := types[name]
+		usual, avg := ts.g, ts.g
+		for _, c := range ts.counts {
+			if c > 0 {
+				usual.Months++
+			}
+		}
+		avg.Months = usual.Months
+		usual.Total, usual.Count = Median(ts.totals), int(math.Round(Median(ts.counts)))
+		avg.Total, avg.Count = mean(ts.totals), int(math.Round(mean(ts.counts)))
+		st.TypeUsual = append(st.TypeUsual, usual)
+		st.TypeAvg = append(st.TypeAvg, avg)
+	}
+	for _, gs := range [][]GroupTotal{st.TypeUsual, st.TypeAvg} {
+		sort.SliceStable(gs, func(i, j int) bool { return gs[i].Total > gs[j].Total })
+	}
 	return nil
+}
+
+// mean is the values' average, to the cent.
+func mean(values []float64) float64 {
+	var sum float64
+	for _, v := range values {
+		sum += v
+	}
+	return math.Round(sum/float64(max(len(values), 1))*100) / 100
+}
+
+// Median is the middle of the values (the mean of the two middle ones, for
+// an even number of them), to the cent; 0 for none.
+func Median(values []float64) float64 {
+	if len(values) == 0 {
+		return 0
+	}
+	v := slices.Clone(values)
+	slices.Sort(v)
+	m := v[len(v)/2]
+	if len(v)%2 == 0 {
+		m = (v[len(v)/2-1] + m) / 2
+	}
+	return math.Round(m*100) / 100
 }
 
 // typeMonthly gives each type's total in every month from first to last,

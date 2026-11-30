@@ -151,6 +151,8 @@ export interface GroupTotal {
   color: string
   total: number
   count: number
+  /** In `type_usual` and `type_avg` only: how many of the `avg_months` months it was spent in. */
+  months?: number
 }
 
 export interface Stats {
@@ -168,8 +170,15 @@ export interface Stats {
   monthly: MonthTotal[]
   /** Each type over the same months as `monthly`. */
   type_monthly: { name: string; color: string; totals: number[] }[]
-  /** The usual: the average month over the `avg_months` months before, counted like `to_date`. */
+  /**
+   * The usual: the median month of the `avg_months` months before, counted
+   * like `to_date`, which a month far off the others doesn't move; and their
+   * average, which it does. In `type_usual` and `type_avg`, `months` is how
+   * many of them each type was spent in.
+   */
   avg_months: number
+  usual_to_date: number
+  type_usual: GroupTotal[]
   avg_to_date: number
   type_avg: GroupTotal[]
   /** `by_type` counted like `to_date`. */

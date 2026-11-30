@@ -97,7 +97,7 @@ func TestReports(t *testing.T) {
 	if daily.From != "2026-11-24" || f.Total != 100 || f.Usual == nil || *f.Usual != 7.7 || *f.MonthToDate != 315.5 || daily.Suggestion != "" {
 		t.Fatalf("daily: %+v %+v", daily, f)
 	}
-	// The month it's sent in (Sep and Oct before it, ¥3,200 on average): ¥315.50
+	// The month it's sent in (Sep and Oct before it, a usual ¥3,200 between them): ¥315.50
 	// so far against ¥3,200 by now; the rest as usual adds nothing, so it
 	// ends at ¥315.50, with ¥2,884.50 left over 6 days to end at its usual.
 	if p := f.Month; p == nil || *p != (monthPace{Month: "2026-11", SoFar: 315.5, UsualByNow: 3200, UsualMonth: 3200, Estimate: 315.5, LeftAtUsual: 2884.5, DaysLeft: 6}) {
@@ -110,10 +110,11 @@ func TestReports(t *testing.T) {
 		t.Errorf("daily:\n%s\n%s\nwant\n%s", daily.Title, daily.Text, want)
 	}
 
-	// Last week against the 8 before it. Rent and the train came once in
-	// those 8 weeks: neither is named.
+	// Last week against the 8 before it. Rent, groceries and the train came
+	// once each in those 8 weeks: a usual week spends nothing, and none of
+	// them is named.
 	weekly, _ := s.buildReport(t.Context(), u, l, store.ReportWeekly, "zh", true, today)
-	want = "上周（11月16日 – 11月22日）\n  合计 ¥95.50\n  ↓ 远低于往常（每周 ¥440.00）"
+	want = "上周（11月16日 – 11月22日）\n  合计 ¥95.50"
 	if weekly.From != "2026-11-16" || weekly.To != "2026-11-22" || weekly.Text != want || weekly.Title != "💰 Paylist 报告 · Personal" {
 		t.Errorf("weekly:\n%s\n%s\nwant\n%s", weekly.Title, weekly.Text, want)
 	}
@@ -143,7 +144,8 @@ func TestReports(t *testing.T) {
 		t.Errorf("monthly:\n%s\nwant\n%s", monthly.Text, want)
 	}
 
-	// Groceries every Monday, more of them last week: Food is named.
+	// Groceries every Monday, more of them last week: Food is named, and the
+	// week is well above the usual ¥50 (the median week: rent's doesn't lift it).
 	var market []store.EntryInput
 	for i := 0; i < 9; i++ {
 		amount := 50.0
@@ -157,8 +159,13 @@ func TestReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	weekly, _ = s.buildReport(t.Context(), u, l, store.ReportWeekly, "en", true, today)
-	if want = "Last week (Nov 16 – 22)\n  Total ¥245.50\n  ↓ lower than usual (¥490.00 a week)\n\nBy type\n    ↑ Food +85%"; weekly.Text != want {
+	if want = "Last week (Nov 16 – 22)\n  Total ¥245.50\n  ↑ much higher than usual (¥50.00 a week)\n\nBy type\n    ↑ Food +270%"; weekly.Text != want {
 		t.Errorf("weekly with groceries:\n%s\nwant\n%s", weekly.Text, want)
+	}
+	// Beside the usual week, their average, which the week with rent lifts:
+	// 50, 170, 50, 50, 450, 50, 3,050 and 50.
+	if f := weekly.Figures; f.Usual == nil || *f.Usual != 50 || f.Average == nil || *f.Average != 490 {
+		t.Errorf("weekly usual and average: %v %v", f.Usual, f.Average)
 	}
 
 	// A ledger with nothing at all.
@@ -222,7 +229,7 @@ func TestReportByModel(t *testing.T) {
 	if len(asked) != 2 {
 		t.Fatalf("asked the model %d times, want 2", len(asked))
 	}
-	for _, fact := range []string{"Simplified Chinese", "much higher than usual", "¥7.70", "Personal", "types_lower_than_usual_this_month_so_far", "spent_by_type", "50 to 100 words", "the 28 days before", "for today and the rest of the month", `left_to_end_at_usual\":\"¥2,884.50`, `days_left_including_today\":6`, `"name":"list_entries"`, `"name":"get_stats"`} {
+	for _, fact := range []string{"Simplified Chinese", "much higher than usual", "¥7.70", "Personal", "types_lower_than_usual_this_month_so_far", "spent_by_type", "50 to 100 words", "the 28 days before", "for today and the rest of the month", `left_to_end_at_usual\":\"¥2,884.50`, `days_left_including_today\":6`, `month_so_far_average\":\"¥3,200.00`, "well above the usual, one or more of them were far above the rest", `"name":"list_entries"`, `"name":"get_stats"`} {
 		if !strings.Contains(asked[0], fact) {
 			t.Errorf("the model wasn't told %q", fact)
 		}
@@ -527,7 +534,7 @@ func TestSendDueReports(t *testing.T) {
 		!strings.HasPrefix(first.Text, "💰 Paylist Report · Personal\n\nYesterday (Sun, Nov 29)\n  Total") {
 		t.Errorf("json body: %s", got[0])
 	}
-	if !strings.Contains(b.bodies()[1], `"text":"💰 Paylist Report · Personal\n\nLast week (Nov 23 – 29)\n  Total ¥100.00\n  ↓ much lower than usual`) {
+	if !strings.Contains(b.bodies()[1], `"text":"💰 Paylist Report · Personal\n\nLast week (Nov 23 – 29)\n  Total ¥100.00\n  ↑ much higher than usual (¥47.75 a week)`) {
 		t.Errorf("slack body: %s", b.bodies()[1])
 	}
 

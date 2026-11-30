@@ -327,7 +327,9 @@ func TestMCP(t *testing.T) {
 		t.Errorf("rename: %s", msg)
 	}
 	stats, _ := callTool[store.Stats](t, s, "get_stats", map[string]any{"months": 3})
-	if stats.Total != 34.5 || len(stats.ByCard) != 1 || stats.ByCard[0].Name != "Amex Gold" || len(stats.Monthly) != 3 {
+	// Nothing before this month: no usual, and empty lists for it, not null.
+	if stats.Total != 34.5 || len(stats.ByCard) != 1 || stats.ByCard[0].Name != "Amex Gold" || len(stats.Monthly) != 3 ||
+		stats.AvgMonths != 0 || stats.TypeUsual == nil || stats.TypeAvg == nil {
 		t.Errorf("stats: %+v", stats)
 	}
 	if months, _ := callTool[mcpMonthsOut](t, s, "list_months", map[string]any{}); len(months.Months) != 1 || months.Months[0].Month != month || months.Months[0].Total != 34.5 {

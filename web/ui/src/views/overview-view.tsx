@@ -128,14 +128,14 @@ export function OverviewView() {
                   <>{t("Nothing recorded in {when}", { when: compareLabel(stats) })}</>
                 )}
               </div>
-              {stats.avg_months > 0 && stats.avg_to_date > 0 && (
+              {stats.avg_months > 0 && stats.usual_to_date > 0 && (
                 <div className="mt-1 flex min-h-[22px] items-center gap-2 text-[13.5px] text-ink-2">
                   {t("Compared with usual")}
                   <Delta
                     now={stats.to_date}
-                    before={stats.avg_to_date}
+                    before={stats.usual_to_date}
                     currency={currency}
-                    title={stats.compare_day ? tn(stats.avg_months, "The month before, days 1–{d}", "The average of the {n} months before, days 1–{d} of each", { d: stats.compare_day }) : tn(stats.avg_months, "The month before", "The average of the {n} months before")}
+                    title={stats.compare_day ? tn(stats.avg_months, "The month before, days 1–{d}", "The median of the {n} months before, days 1–{d} of each", { d: stats.compare_day }) : tn(stats.avg_months, "The month before", "The median of the {n} months before")}
                   />
                 </div>
               )}

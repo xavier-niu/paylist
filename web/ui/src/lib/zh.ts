@@ -164,9 +164,11 @@ export const ZH: Record<string, string> = {
   "{year} month by month, against {prev}": "{year}年每月支出，对比{prev}年",
   "Spending by type in {year}": "{year}年按分类的支出",
   "The month before, days 1–{d}": "上个月 1–{d} 日",
-  "The average of the {n} months before, days 1–{d} of each": "前 {n} 个月各自 1–{d} 日的平均",
+  "The median of the {n} months before, days 1–{d} of each": "前 {n} 个月各自 1–{d} 日的中位数",
+  "Spent in {m} of the {n} months before": "前 {n} 个月中有 {m} 个月有支出",
+  "Now and then": "不定期",
   "The month before": "上个月",
-  "The average of the {n} months before": "前 {n} 个月的平均",
+  "The median of the {n} months before": "前 {n} 个月的中位数",
   "Over {n} whole month": "按 {n} 个完整月份计算",
   "Over {n} whole months": "按 {n} 个完整月份计算",
 

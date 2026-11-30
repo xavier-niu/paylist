@@ -472,7 +472,9 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 		Description: "Spending statistics for a month (the current one by default): its total, count, daily average, " +
 			"every day's total, totals by type and by card, the totals of the months before it, and each type's total in each of those months (type_monthly). " +
 			"For month over month, compare to_date with prev_to_date: in the current month they cover day 1 to compare_day of each month; otherwise the whole months. " +
-			"For what's unusual, compare to_date with avg_to_date, and by_type with type_avg: the average month over the avg_months months before, counted the same way. " +
+			"For what's unusual, compare to_date with usual_to_date, and by_type_to_date with type_usual: the usual month, the median of the avg_months months before, counted the same way, which a month far off the others doesn't move. " +
+			"avg_to_date and type_avg are the same months' average, which such a month lifts: well above the usual, some months were far above the rest. " +
+			"In type_usual and type_avg, months is how many of them a type was spent in; one in fewer than half of them (a bill paid every few months) has a usual of 0, and comes and goes. " +
 			"year has the month's year: its total and count, to_date against prev_to_date (up to compare_date, against the same day a year earlier, in the current year), every month of it and of the year before, and its totals by type.",
 		Annotations: &mcp.ToolAnnotations{Title: "Get statistics", ReadOnlyHint: true, OpenWorldHint: &no},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in mcpStatsIn) (*mcp.CallToolResult, store.Stats, error) {

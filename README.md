@@ -24,7 +24,7 @@ Paylist is a personal and household spending tracker you run yourself. Every exp
 
 Paylist opens on the month at a glance.
 
-- **This month's spending** against the same days of last month, and against the usual: the average of the six months before, up to the same day.
+- **This month's spending** against the same days of last month, and against the usual: the median of the six months before, up to the same day, so one big month doesn't lift it.
 - **Cumulative spending** through the month, drawn over last month's, so you see whether you're ahead or behind.
 - **Day by day**: a calendar shaded green by how much went out each day, and red where more came back.
 - **By type** and **by card**: two donuts, with the share of each.
