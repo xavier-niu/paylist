@@ -323,7 +323,7 @@ func TestSuggestPrompts(t *testing.T) {
 		store.ReportMonthly: "about 80 to 150 words",
 	} {
 		p := suggestPrompt(period, "zh")
-		for _, part := range []string{want, "# The report", "# What to write", "# How to find out", "# Rules", "Write in Simplified Chinese.", "spent_by_type", "Keep the numbers the point needs", "值得注意的是"} {
+		for _, part := range []string{want, "# The report", "# What to write", "# How to find out", "# The figures", "# Numbers", "# Voice", "# Output", "Write in Simplified Chinese.", "spent_by_type", "Keep the numbers the point needs", "Arabic digits", "值得注意的是"} {
 			if !strings.Contains(p, part) {
 				t.Errorf("%s: no %q", period, part)
 			}
