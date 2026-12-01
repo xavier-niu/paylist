@@ -324,8 +324,9 @@ export function LedgerView({ month, setMonth, typeParam = "" }: { month: string;
         </dl>
       </header>
 
-      {/* Filter, order, search, more, New; or what to do with the selected rows */}
-      <div className="mt-5 flex min-h-8 flex-wrap items-center gap-2">
+      {/* Filter, order, search, more, New; or what to do with the selected rows, which stays at the top of
+          the screen while rows are selected, so it's at hand however far down they are. */}
+      <div className={cn("-mb-2 mt-3 flex min-h-12 flex-wrap items-center gap-2 py-2", selected.size > 0 && "sticky top-(--bar) z-20 bg-paper")}>
         {selected.size > 0 ? (
           <>
             <span className="text-[13.5px] text-ink-2">{t("{n} selected", { n: selected.size })}</span>
