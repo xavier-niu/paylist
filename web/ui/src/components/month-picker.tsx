@@ -85,7 +85,7 @@ export function MonthSwitch({ month, onChange }: { month: string; onChange: (m: 
   )
 }
 
-/** The month as a page's big title: click it to pick another month. */
+/** The month as a page's big title, between arrows to the month before and after: click it to pick another month. */
 export function MonthHeading({ month, onChange }: { month: string; onChange: (m: string) => void }) {
   const [open, setOpen] = useState(false)
   const [year, setYear] = useState(Number(month.slice(0, 4)))
@@ -93,6 +93,9 @@ export function MonthHeading({ month, onChange }: { month: string; onChange: (m:
   const arrow = "grid size-8 shrink-0 place-items-center rounded-full text-ink-2 hover:bg-wash hover:text-ink disabled:pointer-events-none disabled:opacity-30"
   return (
     <div className="flex min-w-0 items-center gap-0.5 sm:gap-1">
+      <button type="button" aria-label={t("Previous month")} title={t("Previous month")} onClick={() => onChange(shiftMonth(month, -1))} className={cn(arrow, "-ml-2")}>
+        <ChevronLeftIcon className="size-5" />
+      </button>
       <Popover
         open={open}
         onOpenChange={(o) => {
@@ -101,7 +104,7 @@ export function MonthHeading({ month, onChange }: { month: string; onChange: (m:
         }}
       >
         <PopoverTrigger asChild>
-          <button type="button" className="-ml-2 truncate rounded-[10px] px-2 text-[24px] leading-tight font-semibold tracking-[-0.015em] hover:bg-wash sm:text-[32px]" aria-label={t("{month}. Choose another month", { month: monthLabel(month) })}>
+          <button type="button" className="truncate rounded-[10px] px-2 text-[24px] leading-tight font-semibold tracking-[-0.015em] hover:bg-wash sm:text-[32px]" aria-label={t("{month}. Choose another month", { month: monthLabel(month) })}>
             {monthLabel(month)}
           </button>
         </PopoverTrigger>
@@ -136,6 +139,9 @@ export function MonthHeading({ month, onChange }: { month: string; onChange: (m:
           </div>
         </PopoverContent>
       </Popover>
+      <button type="button" aria-label={t("Next month")} title={t("Next month")} disabled={month >= now} onClick={() => onChange(shiftMonth(month, 1))} className={arrow}>
+        <ChevronRightIcon className="size-5" />
+      </button>
       {month !== now && (
         <button type="button" className="pill soft !ml-2 !h-7 shrink-0 !px-3 text-[13px] max-sm:hidden" onClick={() => onChange(now)}>
           {t("This month")}
