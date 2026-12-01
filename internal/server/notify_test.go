@@ -231,7 +231,7 @@ func TestReportByModel(t *testing.T) {
 	if len(asked) != 2 {
 		t.Fatalf("asked the model %d times, want 2", len(asked))
 	}
-	for _, fact := range []string{"Simplified Chinese", "much higher than usual", "¥7.70", "Personal", "types_lower_than_usual_this_month_so_far", "spent_by_type", "50 to 100 words", "the 28 days before", "for today and the rest of the month", `left_to_end_at_usual\":\"¥2,884.50`, `days_left_including_today\":6`, `month_so_far_average\":\"¥3,200.00`, "well above the usual, one or more of them were far above the rest", `"name":"list_entries"`, `"name":"get_stats"`} {
+	for _, fact := range []string{"Simplified Chinese", "much higher than usual", "¥7.70", "Personal", "types_lower_than_usual_this_month_so_far", "spent_by_type", "40 to 80 words", "the 28 days before", "for today and the rest of the month", `left_to_end_at_usual\":\"¥2,884.50`, `days_left_including_today\":6`, `month_so_far_average\":\"¥3,200.00`, "well above the usual, one or more of them were far above the rest", `"name":"list_entries"`, `"name":"get_stats"`} {
 		if !strings.Contains(asked[0], fact) {
 			t.Errorf("the model wasn't told %q", fact)
 		}
@@ -318,12 +318,12 @@ func TestLinkBase(t *testing.T) {
 // Each kind of report has instructions of its own, with the rules all share.
 func TestSuggestPrompts(t *testing.T) {
 	for period, want := range map[string]string{
-		store.ReportDaily:   "about 50 to 100 words",
-		store.ReportWeekly:  "about 80 to 150 words",
-		store.ReportMonthly: "about 100 to 200 words",
+		store.ReportDaily:   "about 40 to 80 words",
+		store.ReportWeekly:  "about 60 to 120 words",
+		store.ReportMonthly: "about 80 to 150 words",
 	} {
 		p := suggestPrompt(period, "zh")
-		for _, part := range []string{want, "# The report", "# What to write", "# How to find out", "# Rules", "Write in Simplified Chinese.", "spent_by_type"} {
+		for _, part := range []string{want, "# The report", "# What to write", "# How to find out", "# Rules", "Write in Simplified Chinese.", "spent_by_type", "Keep the numbers the point needs", "值得注意的是"} {
 			if !strings.Contains(p, part) {
 				t.Errorf("%s: no %q", period, part)
 			}
