@@ -456,7 +456,7 @@ export function EntryDialog({
           }
         }}
       >
-        <form ref={formRef} onSubmit={save}>
+        <form ref={formRef} onSubmit={save} className="min-w-0">
           <div className="px-7 pt-6 pb-1">
             {/* Which form this is; the name is a field like the others, below. */}
             <DialogTitle className="flex items-center gap-2 text-[13px] font-normal text-ink-2">
@@ -698,15 +698,21 @@ export function EntryDialog({
               <div className="flex items-center gap-1.5 px-2 pb-1 text-[12px] text-ink-2" role="status">
                 <CheckIcon className="size-3.5 text-good" /> {t("Added")} · {added.filter((e) => !e.deleted && !e.leaving).length}
               </div>
-              <ul className="max-h-[188px] overflow-y-auto">
+              <ul className="max-h-[216px] overflow-y-auto">
                 {added.map((e) => (
-                  <li key={e.key} className={cn("row-in flex h-9 items-center gap-2.5 overflow-hidden rounded-[8px] px-2 text-[13.5px] transition-colors duration-300 hover:bg-wash", e.deleted && "struck text-muted-foreground", e.leaving && "row-out")}>
-                    <span className="min-w-0 flex-1 truncate font-medium">
-                      <span className="strike">{e.name}</span>
+                  // Two lines, at any width: the name, and under it the type, card and date (left out on a phone: the form's, mostly).
+                  <li key={e.key} className={cn("row-in flex h-12 items-center gap-2.5 overflow-hidden rounded-[8px] px-2 text-[13.5px] transition-colors duration-300 hover:bg-wash max-sm:gap-2", e.deleted && "struck text-muted-foreground", e.leaving && "row-out")}>
+                    <span className="flex min-w-0 flex-1 flex-col items-start">
+                      <span className="max-w-full truncate font-medium">
+                        <span className="strike">{e.name}</span>
+                      </span>
+                      <span className="flex max-w-full min-w-0 items-center gap-2.5 text-[12.5px] text-ink-2">
+                        {e.type && <Tag name={e.type} color={optionColor(options, "type", e.type)} className="strike h-5 min-w-0 !shadow-none !bg-transparent !px-0 text-[12.5px] text-ink-2" />}
+                        {e.card && <Tag name={e.card} color={optionColor(options, "card", e.card)} className="strike h-5 max-w-28 shrink-0 !shadow-none !bg-transparent !px-0 text-[12.5px] text-ink-2" />}
+                        <span className="strike shrink-0 tabular-nums max-sm:hidden">{dateLabel(e.date, { month: "short", day: "numeric" })}</span>
+                      </span>
                     </span>
-                    {e.type && <Tag name={e.type} color={optionColor(options, "type", e.type)} className="strike !shadow-none !bg-transparent !px-0 text-[12.5px] text-ink-2 max-sm:hidden" />}
-                    <span className="strike text-[12.5px] text-ink-2 tabular-nums">{dateLabel(e.date, { month: "short", day: "numeric" })}</span>
-                    <span className="w-24 text-right">
+                    <span className="shrink-0 text-right">
                       <span className={cn("strike tabular-nums", e.amount < 0 && !e.deleted && "text-red")}>{money(e.amount, ledger.currency)}</span>
                     </span>
                     {e.deleted ? (
