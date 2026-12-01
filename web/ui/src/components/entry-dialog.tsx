@@ -173,8 +173,7 @@ export function EntryDialog({
   const pick = (sg: Suggestion) => {
     setName(sg.name)
     setType(sg.type)
-    // Paid as it was last time: the same card, and in the same currency.
-    if (sg.card) setCard(sg.card)
+    // The card stays as it is: entries come in a card's batches. The currency is the one paid in last time.
     const elsewhere = sg.orig_currency && sg.orig_amount != null
     setAmount((elsewhere ? sg.orig_amount! : sg.amount).toFixed(2))
     setCur(elsewhere ? sg.orig_currency! : ledger.currency)
