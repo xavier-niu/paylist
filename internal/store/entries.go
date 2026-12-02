@@ -400,11 +400,13 @@ type Suggestion struct {
 	OrigCurrency string   `json:"orig_currency,omitempty"`
 }
 
-// SuggestEntries finds names containing q among past purchases (refunds
-// left out), one per name with its latest entry: names starting with q
-// first, then the most used, then the most recent. With no q, every name
-// comes, most used first (the web app matches them itself, by pinyin too).
-func (s *Store) SuggestEntries(ctx context.Context, ledgerID int64, q string, limit int) ([]Suggestion, error) {
+// SuggestEntries finds names containing q among past purchases, one per
+// name with its latest entry: names starting with q first, then the most
+// used, then the most recent. With no q, every name comes, most used first
+// (the web app matches them itself, by pinyin too). Refunds recorded as
+// their own entries (negative amounts) are left out unless refunds is set,
+// as for the Refund form, which offers both.
+func (s *Store) SuggestEntries(ctx context.Context, ledgerID int64, q string, limit int, refunds bool) ([]Suggestion, error) {
 	q = strings.TrimSpace(q)
 	limit = min(max(limit, 1), 1000)
 	rows, err := s.db.QueryContext(ctx, `
@@ -413,11 +415,11 @@ func (s *Store) SuggestEntries(ctx context.Context, ledgerID int64, q string, li
 				COUNT(*) OVER (PARTITION BY lower(name)) AS uses,
 				ROW_NUMBER() OVER (PARTITION BY lower(name) ORDER BY date DESC, id DESC) AS rn
 			FROM entries
-			WHERE ledger_id = ? AND amount > 0 AND instr(lower(name), lower(?)) > 0
+			WHERE ledger_id = ? AND (amount > 0 OR (? AND amount < 0)) AND instr(lower(name), lower(?)) > 0
 		)
 		SELECT name, type, card, amount, date, orig_amount, orig_currency, uses FROM m WHERE rn = 1
 		ORDER BY instr(lower(name), lower(?)) = 1 DESC, uses DESC, date DESC, name
-		LIMIT ?`, ledgerID, q, q, limit)
+		LIMIT ?`, ledgerID, refunds, q, q, limit)
 	if err != nil {
 		return nil, err
 	}

@@ -103,6 +103,7 @@ export function EntryDialog({
   const editingRef = useRef(false)
   editingRef.current = !!editing
   // Names used before, loaded when the form opens; those matching what's typed (by pinyin too) are offered, and picking one fills in the rest.
+  // A refund's form offers the refunds added on their own before as well.
   const [known, setKnown] = useState<Suggestion[]>([])
   const [suggesting, setSuggesting] = useState(false) // the list is wanted: typing in the name
   const [active, setActive] = useState(-1)
@@ -150,13 +151,13 @@ export function EntryDialog({
     if (!open || entry) return
     let live = true
     api
-      .suggest("", 1000)
+      .suggest("", 1000, refund)
       .then((list) => live && setKnown(list))
       .catch(() => {})
     return () => {
       live = false
     }
-  }, [open, entry])
+  }, [open, entry, refund])
   // Names that start with what's typed first, then the most used, then the latest.
   const suggestions = useMemo(() => {
     const q = name.trim()
@@ -174,8 +175,10 @@ export function EntryDialog({
     setName(sg.name)
     setType(sg.type)
     // The card stays as it is: entries come in a card's batches. The currency is the one paid in last time.
+    // A refund's amount is typed as what came back, so one picked from a refund drops its minus.
     const elsewhere = sg.orig_currency && sg.orig_amount != null
-    setAmount((elsewhere ? sg.orig_amount! : sg.amount).toFixed(2))
+    const was = elsewhere ? sg.orig_amount! : sg.amount
+    setAmount((refund ? Math.abs(was) : was).toFixed(2))
     setCur(elsewhere ? sg.orig_currency! : ledger.currency)
     setSuggesting(false)
     requestAnimationFrame(() => {

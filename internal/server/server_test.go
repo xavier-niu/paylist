@@ -212,6 +212,13 @@ func TestTableAPI(t *testing.T) {
 	if got := decodeJSON[store.RefundResult](t, e.do(t, c, "POST", "/api/refund", map[string]any{"name": "Gift card", "amount": -50, "today": "2026-11-20"})); got.Added == nil {
 		t.Errorf("a refund never matches a refund: %+v", got)
 	}
+	// The Refund form's suggestions take in refunds added on their own; the New entry form's don't.
+	if sg := decodeJSON[[]store.Suggestion](t, e.do(t, c, "GET", "/api/entries/suggest?q=gift", nil)); len(sg) != 0 {
+		t.Errorf("suggest, a refund: %+v", sg)
+	}
+	if sg := decodeJSON[[]store.Suggestion](t, e.do(t, c, "GET", "/api/entries/suggest?q=gift&refunds=1", nil)); len(sg) != 1 || sg[0].Amount != -50 || sg[0].Uses != 2 {
+		t.Errorf("suggest, refunds: %+v", sg)
+	}
 	e.do(t, c, "POST", "/api/entries/delete", map[string]any{"ids": []int64{gift.Added.ID}}).Body.Close()
 
 	// The New entry form's suggestions: this account's names only.
@@ -350,6 +357,13 @@ func TestMCP(t *testing.T) {
 	ref, msg = callTool[store.RefundResult](t, s, "refund", map[string]any{"name": "Concert ticket", "amount": 80})
 	if msg != "" || ref.Added == nil || ref.Added.Amount != -80 {
 		t.Fatalf("refund, no match: %+v %s", ref, msg)
+	}
+	// The refund added on its own is suggested only when refunds are asked for, as the Refund form does.
+	if sg, _ := callTool[mcpSuggestOut](t, s, "suggest_entries", map[string]any{"query": "concert"}); len(sg.Suggestions) != 0 {
+		t.Errorf("suggest, a refund without refunds: %+v", sg)
+	}
+	if sg, _ := callTool[mcpSuggestOut](t, s, "suggest_entries", map[string]any{"query": "concert", "refunds": true}); len(sg.Suggestions) != 1 || sg.Suggestions[0].Amount != -80 {
+		t.Errorf("suggest, refunds: %+v", sg)
 	}
 	if _, msg := callTool[store.RefundResult](t, s, "refund", map[string]any{"name": "nothing like it"}); msg == "" {
 		t.Error("a refund with no match and no amount was accepted")

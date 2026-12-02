@@ -31,7 +31,7 @@ const mcpInstructions = `Paylist is the user's personal spending ledger. Each en
 
 Read it with list_entries (one month, a date range, a type, a card or a name), get_stats (a month's totals by day, by type and by card, against the usual and the year before, and the months before), list_months (every month with entries) and get_history (who created or changed an entry, and what). Change it with add_entries (several at once), update_entry and delete_entries. list_options shows the types and cards, with when each was last used; manage_option creates, renames, recolors, deletes or reorders them. manage_ledger makes a ledger, or renames, re-currencies, deletes or leaves one; ledger_people shows who has one, and its owner shares it. channels sets up where the user is sent messages (webhooks, Slack, …); ledger_reports sets which of a ledger's reports (daily, weekly, monthly: a brief note on spending against the usual) they get on them, and when, and previews or sends one.
 
-Amounts are in the ledger's currency. For one paid in another, give add_entries, update_entry or refund its currency: it's converted at that day's rate (get_exchange_rate shows rates) and what was paid is kept beside it. When adding entries, reuse an existing type and card whose name fits before making new ones; when the user names something without its amount, type or card, suggest_entries shows how it was entered before. For a refund, use refund: it deletes the purchase it undoes, takes part off one picked by id, or records the refund as a negative amount when none matches. Delete only what the user asked to delete.`
+Amounts are in the ledger's currency. For one paid in another, give add_entries, update_entry or refund its currency: it's converted at that day's rate (get_exchange_rate shows rates) and what was paid is kept beside it. When adding entries, reuse an existing type and card whose name fits before making new ones; when the user names something without its amount, type or card, suggest_entries shows how it was entered before. For a refund, use refund: it deletes the purchase it undoes, takes part off one picked by id, or records the refund as a negative amount when none matches (suggest_entries with refunds finds the names of refunds recorded so before). Delete only what the user asked to delete.`
 
 // The user a tool works for, and the ledger to use when a call names none
 // (empty: the one they had open last).
@@ -113,6 +113,8 @@ type mcpSuggestIn struct {
 	Ledger string `json:"ledger,omitempty" jsonschema:"the ledger, by name or id (list_ledgers shows them); the one last open in Paylist when left out"`
 	Query  string `json:"query" jsonschema:"part of a name, such as coffee"`
 	Limit  int    `json:"limit,omitempty" jsonschema:"at most this many names (default 6, up to 20)"`
+	// The Refund form offers both.
+	Refunds bool `json:"refunds,omitempty" jsonschema:"also names of refunds recorded as their own entries (negative amounts), to reuse one when recording a refund; purchases only when left out"`
 }
 
 type mcpSuggestOut struct {
@@ -512,7 +514,8 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 		Name: "suggest_entries",
 		Description: "Names used before that contain the query, one per name with how it was last entered (type, card, amount, date, " +
 			"and orig_amount and orig_currency if it was paid in another currency) " +
-			"and how often. Use it to fill in what the user leaves out when adding something they've bought before.",
+			"and how often. Use it to fill in what the user leaves out when adding something they've bought before. " +
+			"Purchases only, unless refunds is set: then refunds recorded as their own entries (negative amounts) come too, for a refund like one recorded before.",
 		Annotations: &mcp.ToolAnnotations{Title: "Suggest entries", ReadOnlyHint: true, OpenWorldHint: &no},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in mcpSuggestIn) (*mcp.CallToolResult, mcpSuggestOut, error) {
 		ctx, l, err := ledger(ctx, req, in.Ledger, false)
@@ -522,7 +525,7 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 		if in.Limit <= 0 {
 			in.Limit = 6
 		}
-		out, err := st.SuggestEntries(ctx, l.ID, in.Query, in.Limit)
+		out, err := st.SuggestEntries(ctx, l.ID, in.Query, in.Limit, in.Refunds)
 		return nil, mcpSuggestOut{Suggestions: out}, err
 	})
 

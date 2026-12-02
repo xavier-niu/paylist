@@ -115,7 +115,7 @@ export interface RefundResult {
   matches?: Entry[]
 }
 
-/** A name used before, with how it was last entered (the New entry form's suggestions). */
+/** A name used before, with how it was last entered (the New entry and Refund forms' suggestions). */
 export interface Suggestion {
   name: string
   type: string
@@ -385,7 +385,8 @@ export const api = {
   /** Applies a refund: a picked purchase by id, or its name and amount (with what to record it under if nothing matches). */
   refund: (body: { id?: number; name?: string; amount?: number; type?: string; card?: string; date?: string; orig_amount?: number; orig_currency?: string; new?: boolean }) => request<RefundResult>("POST", "/api/refund", { ...body, today: today() }),
   /** Names used before that hold the text, one per name with how it was last entered. */
-  suggest: (text: string, limit?: number) => request<Suggestion[]>("GET", "/api/entries/suggest" + q({ q: text, limit })),
+  /** With refunds, refunds added as their own entries (negative amounts) come too, as the Refund form offers them. */
+  suggest: (text: string, limit?: number, refunds?: boolean) => request<Suggestion[]>("GET", "/api/entries/suggest" + q({ q: text, limit, refunds: refunds ? 1 : undefined })),
   createEntry: (e: EntryInput) => request<Entry>("POST", "/api/entries", e),
   updateEntry: (id: number, e: EntryInput) => request<Entry>("PUT", `/api/entries/${id}`, e),
   /** An entry's history, oldest first. */

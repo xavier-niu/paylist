@@ -83,7 +83,7 @@ claude mcp add --transport http paylist https://pay.example.com/mcp \
 | `delete_entries` | Delete entries by id |
 | `refund` | Record a refund the way the ledger's Refund form does: a purchase from the last 120 days with the same name and amount is deleted; with several, they come back to pick from; with none, the refund is added as a negative amount under the type, card and date given. Given a purchase's id and less than it cost, takes that part off it; `new` adds it as its own; a `currency` converts it |
 | `get_history` | An entry's history: who created and changed it, through what, and every change from what to what |
-| `suggest_entries` | Names used before that contain some text, with how each was last entered (type, card, amount, currency), to fill in what the user leaves out |
+| `suggest_entries` | Names used before that contain some text, with how each was last entered (type, card, amount, currency), to fill in what the user leaves out; with `refunds`, the names of refunds recorded as their own entries too |
 | `list_options` | The types and cards, in their order, with their colors, how many entries use each and when one last did |
 | `manage_option` | Create, rename, recolor, delete or reorder the types or cards; renaming carries through to every entry |
 | `get_stats` | A month's total, change from the same days of the month before and from the usual, daily totals, totals by type and by card, each type month by month, and the year against the last |

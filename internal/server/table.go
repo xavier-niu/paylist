@@ -54,13 +54,14 @@ func (s *Server) handleListEntries(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"month": month, "entries": entries})
 }
 
-// handleSuggestEntries: ?q= part of a name; past purchases whose name holds it, one per name.
+// handleSuggestEntries: ?q= part of a name; past purchases whose name holds it, one per name,
+// and with ?refunds=1 refunds recorded as their own entries too.
 func (s *Server) handleSuggestEntries(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	if limit == 0 {
 		limit = 6
 	}
-	out, err := s.opts.Store.SuggestEntries(r.Context(), currentLedger(r.Context()).ID, r.URL.Query().Get("q"), limit)
+	out, err := s.opts.Store.SuggestEntries(r.Context(), currentLedger(r.Context()).ID, r.URL.Query().Get("q"), limit, r.URL.Query().Get("refunds") == "1")
 	if err != nil {
 		s.internalError(w, err)
 		return

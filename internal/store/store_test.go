@@ -272,7 +272,7 @@ func TestSuggestEntries(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := st.SuggestEntries(ctx, L, "COF", 5)
+	got, err := st.SuggestEntries(ctx, L, "COF", 5, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,8 +285,12 @@ func TestSuggestEntries(t *testing.T) {
 		t.Errorf("paid elsewhere: %+v", sg)
 	}
 	// No text: every name, most used first.
-	if all, _ := st.SuggestEntries(ctx, L, "  ", 100); len(all) != 4 || all[0].Name != "coffee" {
+	if all, _ := st.SuggestEntries(ctx, L, "  ", 100, false); len(all) != 4 || all[0].Name != "coffee" {
 		t.Errorf("blank text: %+v", all)
+	}
+	// With refunds: a refund added on its own counts among its name's entries, and is the latest of "Coffee".
+	if got, _ := st.SuggestEntries(ctx, L, "coffee", 5, true); len(got) != 3 || got[0].Name != "Coffee" || got[0].Uses != 3 || got[0].Amount != -18 {
+		t.Errorf("with refunds: %+v", got)
 	}
 }
 
