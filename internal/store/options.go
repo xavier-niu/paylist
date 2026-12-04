@@ -240,6 +240,11 @@ func (s *Store) UpdateOption(ctx context.Context, ledgerID, id int64, name, colo
 			newName, now(), ledgerID, o.Name); err != nil {
 			return nil, err
 		}
+		// And on the subscriptions, whose renewals add entries with it.
+		if _, err := tx.ExecContext(ctx, `UPDATE subscriptions SET `+col+` = ?, updated_at = ? WHERE ledger_id = ? AND `+col+` = ?`,
+			newName, now(), ledgerID, o.Name); err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
@@ -265,6 +270,10 @@ func (s *Store) DeleteOption(ctx context.Context, ledgerID, id int64) (*Option, 
 		return nil, 0, err
 	}
 	cleared, _ := res.RowsAffected()
+	if _, err := tx.ExecContext(ctx, `UPDATE subscriptions SET `+o.Kind+` = '', updated_at = ? WHERE ledger_id = ? AND `+o.Kind+` = ?`,
+		now(), ledgerID, o.Name); err != nil {
+		return nil, 0, err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM options WHERE id = ?`, id); err != nil {
 		return nil, 0, err
 	}

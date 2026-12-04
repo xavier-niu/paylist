@@ -1,0 +1,356 @@
+package store
+
+import (
+	"context"
+	"slices"
+	"testing"
+	"time"
+)
+
+func day(t *testing.T, s string) time.Time {
+	t.Helper()
+	d, err := ParseDate(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// A month's renewal falls on the anchor day, or a shorter month's last, and
+// goes back to the anchor day after.
+func TestNextRenewal(t *testing.T) {
+	cases := []struct {
+		from   string
+		every  int
+		unit   string
+		anchor int
+		want   string
+	}{
+		{"2026-01-31", 1, UnitMonth, 31, "2026-02-28"},
+		{"2026-02-28", 1, UnitMonth, 31, "2026-03-31"},
+		{"2026-03-31", 1, UnitMonth, 31, "2026-04-30"},
+		{"2028-01-30", 1, UnitMonth, 30, "2028-02-29"},
+		{"2026-11-15", 3, UnitMonth, 15, "2027-02-15"},
+		{"2026-12-31", 2, UnitMonth, 31, "2027-02-28"},
+		{"2028-02-29", 1, UnitYear, 29, "2029-02-28"},
+		{"2031-02-28", 1, UnitYear, 29, "2032-02-29"},
+		{"2026-12-30", 1, UnitWeek, 0, "2027-01-06"},
+		{"2026-12-30", 2, UnitWeek, 0, "2027-01-13"},
+		{"2026-02-27", 10, UnitDay, 0, "2026-03-09"},
+		{"2026-05-10", 1, UnitMonth, 0, "2026-06-10"}, // no anchor: the date's day
+	}
+	for _, c := range cases {
+		if got := NextRenewal(day(t, c.from), c.every, c.unit, c.anchor).Format(dateLayout); got != c.want {
+			t.Errorf("%s every %d %s on %d: %s, want %s", c.from, c.every, c.unit, c.anchor, got, c.want)
+		}
+	}
+	if m := MonthlyShare(120, 1, UnitYear); m != 10 {
+		t.Errorf("yearly 120 a month: %v", m)
+	}
+	if m := MonthlyShare(30, 3, UnitMonth); m != 10 {
+		t.Errorf("30 every 3 months, a month: %v", m)
+	}
+}
+
+func TestSubscriptions(t *testing.T) {
+	ctx := context.Background()
+	st, u := newStore(t)
+	L := personal(t, st, u)
+	today := day(t, "2026-02-01")
+
+	if _, err := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("Netflix")}, today); err == nil {
+		t.Error("made one without an amount or a date")
+	}
+	if _, err := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("x"), Amount: ptr(1.0), NextDate: ptr("2026-01-01"), Unit: ptr("fortnight")}, today); err == nil {
+		t.Error("made one every fortnight")
+	}
+	nf, err := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("Netflix"), Amount: ptr(68.0), NextDate: ptr("2026-01-31"), Type: ptr("Entertainment"), Card: ptr("Visa")}, today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nf.Currency != "CNY" || nf.Unit != UnitMonth || nf.Every != 1 || nf.Anchor != 31 || !nf.InLedger || !nf.Due || nf.Following != "2026-02-28" {
+		t.Fatalf("made: %+v", nf)
+	}
+	icloud, _ := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("iCloud"), Amount: ptr(2.99), Currency: ptr("usd"), NextDate: ptr("2026-02-10"), InLedger: ptr(false)}, today)
+	if icloud.Currency != "USD" || icloud.Due || icloud.InLedger {
+		t.Fatalf("iCloud: %+v", icloud)
+	}
+
+	// Due ones first: Netflix, then iCloud.
+	list, _ := st.ListSubscriptions(ctx, L, today)
+	if len(list) != 2 || list[0].Name != "Netflix" {
+		t.Fatalf("list: %+v", list)
+	}
+
+	// Confirmed as paid two days late, at a new price: an entry, the next on Feb 28 (from the day it was due), at the new price.
+	rn, nf, err := st.Renew(ctx, L, nf.ID, RenewInput{Date: ptr("2026-02-02"), Amount: ptr(72.0)}, today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rn.EntryID == nil || rn.DueDate != "2026-01-31" || rn.Date != "2026-02-02" || *rn.Amount != 72 {
+		t.Fatalf("renewal: %+v", rn)
+	}
+	if nf.NextDate != "2026-02-28" || nf.Amount != 72 || nf.Due || nf.Renewals != 1 || nf.Paid != 72 || nf.LastPaid != "2026-02-02" {
+		t.Fatalf("after: %+v", nf)
+	}
+	e, err := st.GetEntry(ctx, L, *rn.EntryID)
+	if err != nil || e.Name != "Netflix" || e.Amount != 72 || e.Date != "2026-02-02" || e.Type != "Entertainment" || e.Card != "Visa" {
+		t.Fatalf("its entry: %+v %v", e, err)
+	}
+	// The next, then: back to the 31st.
+	rn2, nf, _ := st.Renew(ctx, L, nf.ID, RenewInput{}, today)
+	if nf.NextDate != "2026-03-31" || *rn2.Amount != 72 || rn2.Date != "2026-02-28" {
+		t.Errorf("the 28th: %+v %+v", rn2, nf)
+	}
+	// Only the latest can be taken back.
+	if _, _, err := st.UndoRenewal(ctx, L, nf.ID, rn.ID, today); err != ErrNotLatest {
+		t.Errorf("took back one before the latest: %v", err)
+	}
+	// Undone: its entry goes, and it's due on the 28th again.
+	_, nf, err = st.UndoRenewal(ctx, L, nf.ID, 0, today)
+	if err != nil || nf.NextDate != "2026-02-28" || nf.Renewals != 1 {
+		t.Fatalf("undo: %+v %v", nf, err)
+	}
+	if _, err := st.GetEntry(ctx, L, *rn2.EntryID); err != ErrNotFound {
+		t.Errorf("the undone renewal's entry stayed: %v", err)
+	}
+	// A next date of one's own moves the anchor.
+	_, nf, _ = st.Renew(ctx, L, nf.ID, RenewInput{NextDate: ptr("2026-03-25")}, today)
+	if nf.NextDate != "2026-03-25" || nf.Anchor != 25 || nf.Following != "2026-04-25" {
+		t.Errorf("own date: %+v", nf)
+	}
+	if _, _, err := st.Renew(ctx, L, nf.ID, RenewInput{NextDate: ptr("2026-03-01")}, today); err == nil {
+		t.Error("renews next before the one confirmed")
+	}
+
+	// Paid from a balance, in USD: no entry, but what it came to is kept.
+	n, _ := st.CountEntries(ctx, L)
+	rn, icloud, err = st.Renew(ctx, L, icloud.ID, RenewInput{Amount: ptr(21.5), OrigAmount: ptr(2.99), OrigCurrency: ptr("USD")}, today)
+	if err != nil || rn.EntryID != nil || *rn.OrigAmount != 2.99 || icloud.Paid != 21.5 || icloud.NextDate != "2026-03-10" {
+		t.Fatalf("from a balance: %+v %+v %v", rn, icloud, err)
+	}
+	if m, _ := st.CountEntries(ctx, L); m != n {
+		t.Errorf("an entry was added for one paid from a balance: %d → %d", n, m)
+	}
+	// In another currency, it needs the ledger's amount.
+	if _, _, err := st.Renew(ctx, L, icloud.ID, RenewInput{}, today); err == nil {
+		t.Error("renewed one in USD without the amount in CNY")
+	}
+	// Skipped: nothing paid.
+	rn, icloud, _ = st.Renew(ctx, L, icloud.ID, RenewInput{Skip: true}, today)
+	if !rn.Skipped || rn.Amount != nil || icloud.NextDate != "2026-04-10" || icloud.Renewals != 1 {
+		t.Errorf("skipped: %+v %+v", rn, icloud)
+	}
+
+	// February: Netflix paid on the 2nd and the 28th, iCloud on the 10th from a balance.
+	ms, err := st.MonthRenewals(ctx, L, "2026-02", today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ms) != 3 || ms[0].Name != "Netflix" || ms[0].Status != "paid" || ms[1].Name != "iCloud" || ms[1].InLedger || ms[2].Date != "2026-02-28" {
+		t.Errorf("February: %+v", ms)
+	}
+	// March: Netflix to come on the 25th, iCloud skipped on the 10th.
+	ms, _ = st.MonthRenewals(ctx, L, "2026-03", day(t, "2026-03-20"))
+	if len(ms) != 2 || ms[0].Status != "skipped" || ms[1].Status != "upcoming" || ms[1].Date != "2026-03-25" || ms[1].Amount != 72 {
+		t.Errorf("March: %+v", ms)
+	}
+	// A weekly one comes four or five times in a month.
+	st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("Paper"), Amount: ptr(5.0), NextDate: ptr("2026-04-01"), Unit: ptr("weekly")}, today)
+	ms, _ = st.MonthRenewals(ctx, L, "2026-04", today)
+	weekly := 0
+	for _, m := range ms {
+		if m.Name == "Paper" {
+			weekly++
+		}
+	}
+	if weekly != 5 {
+		t.Errorf("weekly in April: %d", weekly)
+	}
+
+	// Renaming a card renames it on the subscriptions too.
+	o, _ := st.FindOption(ctx, L, KindCard, "Visa")
+	st.UpdateOption(ctx, L, o.ID, ptr("Visa Gold"), nil)
+	if got, _ := st.GetSubscription(ctx, L, nf.ID, today); got.Card != "Visa Gold" {
+		t.Errorf("renamed card: %q", got.Card)
+	}
+
+	// Cancelled: no longer due, no renewals; resumed, it is.
+	ended, _ := st.UpdateSubscription(ctx, L, nf.ID, SubscriptionInput{EndedOn: ptr("2026-03-01")}, day(t, "2026-04-01"))
+	if ended.Due || ended.EndedOn != "2026-03-01" {
+		t.Errorf("cancelled: %+v", ended)
+	}
+	if _, _, err := st.Renew(ctx, L, nf.ID, RenewInput{}, today); err != ErrEnded {
+		t.Errorf("renewed one cancelled: %v", err)
+	}
+	if again, _ := st.UpdateSubscription(ctx, L, nf.ID, SubscriptionInput{EndedOn: ptr("")}, day(t, "2026-04-01")); !again.Due {
+		t.Errorf("resumed: %+v", again)
+	}
+
+	// Deleted: the entries its renewals added stay.
+	n, _ = st.CountEntries(ctx, L)
+	if err := st.DeleteSubscription(ctx, L, nf.ID); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := st.CountEntries(ctx, L); m != n {
+		t.Errorf("deleting it deleted entries: %d → %d", n, m)
+	}
+	if _, _, err := st.UndoRenewal(ctx, L, nf.ID, 0, today); err != ErrNotFound {
+		t.Errorf("undo on a deleted one: %v", err)
+	}
+}
+
+// What the running ones came to a month, month by month, at the price each
+// had then; and when their prices changed.
+func TestSubscriptionTrends(t *testing.T) {
+	ctx := context.Background()
+	st, u := newStore(t)
+	L := personal(t, st, u)
+	today := day(t, "2026-12-10")
+	same := func(v float64, _ string) (float64, bool) { return v, true }
+
+	// Netflix from September, up from 68 to 72 in October.
+	nf, _ := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("Netflix"), Amount: ptr(68.0), NextDate: ptr("2026-09-05")}, today)
+	st.Renew(ctx, L, nf.ID, RenewInput{}, today)
+	st.Renew(ctx, L, nf.ID, RenewInput{Amount: ptr(72.0)}, today)
+	st.Renew(ctx, L, nf.ID, RenewInput{}, today)
+	// A domain, yearly from October: a twelfth of it a month.
+	dm, _ := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("Domain"), Amount: ptr(120.0), Unit: ptr(UnitYear), NextDate: ptr("2026-10-01")}, today)
+	st.Renew(ctx, L, dm.ID, RenewInput{}, today)
+	// A gym from August, cancelled in October.
+	gym, _ := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("Gym"), Amount: ptr(200.0), NextDate: ptr("2026-08-01")}, today)
+	st.Renew(ctx, L, gym.ID, RenewInput{}, today)
+	st.Renew(ctx, L, gym.ID, RenewInput{}, today)
+	if _, err := st.UpdateSubscription(ctx, L, gym.ID, SubscriptionInput{EndedOn: ptr("2026-10-15")}, today); err != nil {
+		t.Fatal(err)
+	}
+
+	subs, err := st.ListSubscriptions(ctx, L, today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	months, changes, err := st.SubscriptionTrends(ctx, L, subs, "2026-12", 12, today, same)
+	if err != nil || len(months) != 12 || months[0].Month != "2026-01" || months[11].Month != "2026-12" {
+		t.Fatalf("months: %+v %v", months, err)
+	}
+	want := map[string][2]float64{"2026-07": {0, 0}, "2026-08": {200, 1}, "2026-09": {268, 2}, "2026-10": {82, 2}, "2026-11": {82, 2}, "2026-12": {82, 2}}
+	for _, m := range months {
+		if w, ok := want[m.Month]; ok && (m.Monthly != w[0] || m.Running != int(w[1])) {
+			t.Errorf("%s: %v a month, %d running; want %v, %v", m.Month, m.Monthly, m.Running, w[0], w[1])
+		}
+	}
+	if len(changes) != 1 || changes[0].Name != "Netflix" || changes[0].Date != "2026-10-05" || changes[0].From != 68 || changes[0].To != 72 || changes[0].Currency != "CNY" {
+		t.Errorf("changes: %+v", changes)
+	}
+
+	// Only the months asked for, and the changes in them.
+	months, changes, _ = st.SubscriptionTrends(ctx, L, subs, "2026-12", 2, today, same)
+	if len(months) != 2 || months[0].Month != "2026-11" || len(changes) != 0 {
+		t.Errorf("two months: %+v %+v", months, changes)
+	}
+	// A currency without a rate is left out of the total, still running.
+	none := func(v float64, _ string) (float64, bool) { return 0, false }
+	if months, _, _ = st.SubscriptionTrends(ctx, L, subs, "2026-12", 1, today, none); months[0].Monthly != 0 || months[0].Running != 2 {
+		t.Errorf("no rate: %+v", months)
+	}
+
+	// November's spending: Netflix's renewal, and groceries. Part of
+	// Netflix paid back comes off what the subscriptions came to.
+	if _, err := st.CreateEntries(ctx, L, []EntryInput{{Name: ptr("Groceries"), Amount: ptr(128.0), Date: ptr("2026-11-10"), Type: ptr("Food"), Card: ptr("Visa")}}); err != nil {
+		t.Fatal(err)
+	}
+	if all, of, err := st.SpendingShare(ctx, L, "2026-11"); err != nil || all != 200 || of != 72 {
+		t.Errorf("November: %v of %v, %v", of, all, err)
+	}
+	rs, _ := st.Renewals(ctx, L, nf.ID)
+	if _, err := st.Refund(ctx, L, RefundInput{ID: *rs[0].EntryID, Amount: ptr(20.0)}, today); err != nil {
+		t.Fatal(err)
+	}
+	if all, of, _ := st.SpendingShare(ctx, L, "2026-11"); all != 180 || of != 52 {
+		t.Errorf("November, 20 paid back: %v of %v", of, all)
+	}
+}
+
+// What the running ones are expected to renew for in the months ahead, from
+// each one's next renewal on.
+func TestRenewalsAhead(t *testing.T) {
+	today := day(t, "2026-12-10")
+	subs := []Subscription{
+		{Name: "Netflix", Amount: 72, Currency: "CNY", Every: 1, Unit: UnitMonth, Anchor: 5, NextDate: "2026-12-05"},
+		{Name: "Domain", Amount: 120, Currency: "CNY", Every: 1, Unit: UnitYear, Anchor: 1, NextDate: "2027-03-01"},
+		// Waiting since November: that one and December's are both to pay.
+		{Name: "Gym", Amount: 200, Currency: "CNY", Every: 1, Unit: UnitMonth, Anchor: 1, NextDate: "2026-11-01"},
+		{Name: "Paper", Amount: 12, Currency: "CNY", Every: 1, Unit: UnitWeek, NextDate: "2026-12-12"},
+		{Name: "Tool", Amount: 10, Currency: "USD", Every: 1, Unit: UnitMonth, Anchor: 20, NextDate: "2026-12-20"},
+		{Name: "News", Amount: 30, Currency: "CNY", Every: 1, Unit: UnitMonth, Anchor: 1, NextDate: "2026-12-01", EndedOn: "2026-10-25"},
+	}
+	cny := func(v float64, cur string) (float64, bool) { return v, cur == "CNY" }
+	ahead := RenewalsAhead(subs, today, 12, cny)
+	if len(ahead) != 12 || ahead[0].Month != "2026-12" || ahead[11].Month != "2027-11" {
+		t.Fatalf("months: %+v", ahead)
+	}
+	// December: Netflix, Gym twice, the paper on the 12th, 19th and 26th, and Tool (no rate: counted, not added).
+	if d := ahead[0]; d.Total != 508 || d.Count != 7 || len(d.Names) != 4 || d.Names[0] != "Gym" || d.Names[1] != "Netflix" || d.Names[2] != "Paper" {
+		t.Errorf("December: %+v", d)
+	}
+	if !slices.Contains(ahead[3].Names, "Domain") || slices.Contains(ahead[2].Names, "Domain") || slices.Contains(ahead[1].Names, "News") {
+		t.Errorf("the domain in March, the cancelled one never: %+v %+v", ahead[2], ahead[3])
+	}
+}
+
+// Paid a couple of days before it's due: the next renewal still counts from
+// the day it was due, not the day it was paid.
+func TestRenewEarly(t *testing.T) {
+	ctx := context.Background()
+	st, u := newStore(t)
+	L := personal(t, st, u)
+	today := day(t, "2026-11-18")
+	sb, err := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("Gym"), Amount: ptr(199.0), NextDate: ptr("2026-11-20")}, today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sb.Due {
+		t.Error("due two days before its day")
+	}
+	rn, sb, err := st.Renew(ctx, L, sb.ID, RenewInput{Date: ptr("2026-11-18")}, today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rn.Date != "2026-11-18" || rn.DueDate != "2026-11-20" || sb.NextDate != "2026-12-20" || sb.Due {
+		t.Errorf("paid early: renewal %s (due %s), next %s, due %v", rn.Date, rn.DueDate, sb.NextDate, sb.Due)
+	}
+	// And the one after that, paid on its day, a month on again.
+	if _, sb, _ = st.Renew(ctx, L, sb.ID, RenewInput{}, day(t, "2026-12-20")); sb.NextDate != "2027-01-20" {
+		t.Errorf("after: next %s", sb.NextDate)
+	}
+}
+
+// Added by the day it started: it renews a cycle on from it, the first such
+// day from today, keeping that day of the month.
+func TestStartedOn(t *testing.T) {
+	ctx := context.Background()
+	st, u := newStore(t)
+	L := personal(t, st, u)
+	today := day(t, "2026-02-10")
+	sb, err := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("Gym"), Amount: ptr(199.0), StartedOn: ptr("2026-01-31")}, today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sb.NextDate != "2026-02-28" || sb.Anchor != 31 || sb.Following != "2026-03-31" {
+		t.Errorf("started Jan 31: next %s, on the %d, then %s", sb.NextDate, sb.Anchor, sb.Following)
+	}
+	// Started today: it renews a cycle on, not today.
+	sb, _ = st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("News"), Amount: ptr(9.0), StartedOn: ptr("2026-02-10"), Unit: ptr("year")}, today)
+	if sb.NextDate != "2027-02-10" {
+		t.Errorf("started today: next %s", sb.NextDate)
+	}
+	// Started long ago, weekly: the first renewal from today, today included.
+	sb, _ = st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("Paper"), Amount: ptr(3.0), StartedOn: ptr("2026-01-13"), Unit: ptr("week")}, today)
+	if sb.NextDate != "2026-02-10" || !sb.Due {
+		t.Errorf("weekly from Jan 13: next %s, due %v", sb.NextDate, sb.Due)
+	}
+	// Neither when it started nor when it renews: refused.
+	if _, err := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("x"), Amount: ptr(1.0)}, today); err == nil {
+		t.Error("no date: no error")
+	}
+}

@@ -254,6 +254,58 @@ var migrations = []string{
 		key   TEXT PRIMARY KEY,
 		value TEXT NOT NULL
 	);`,
+
+	// 8: subscriptions. Each renews every so many days, weeks, months or
+	// years, on its anchor day (a month without it: its last day); the next
+	// renewal is kept, and confirmed (or skipped) when it comes. Its amount
+	// is in its own currency. A renewal records what was paid, and the entry
+	// it added, if any: one paid from a balance adds none. And the members'
+	// reminders of a ledger's renewals, sent with its reports.
+	`CREATE TABLE subscriptions (
+		id         INTEGER PRIMARY KEY,
+		ledger_id  INTEGER NOT NULL REFERENCES ledgers(id) ON DELETE CASCADE,
+		name       TEXT NOT NULL,
+		amount     INTEGER NOT NULL,
+		currency   TEXT NOT NULL,
+		type       TEXT NOT NULL DEFAULT '' COLLATE NOCASE,
+		card       TEXT NOT NULL DEFAULT '' COLLATE NOCASE,
+		every      INTEGER NOT NULL DEFAULT 1,
+		unit       TEXT NOT NULL CHECK (unit IN ('day', 'week', 'month', 'year')),
+		anchor     INTEGER NOT NULL DEFAULT 0,
+		next_date  TEXT NOT NULL,
+		in_ledger  INTEGER NOT NULL DEFAULT 1,
+		note       TEXT NOT NULL DEFAULT '',
+		ended_on   TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL,
+		updated_at TEXT NOT NULL
+	);
+	CREATE INDEX subscriptions_ledger ON subscriptions(ledger_id, next_date);
+	CREATE TABLE subscription_renewals (
+		id              INTEGER PRIMARY KEY,
+		subscription_id INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+		due_date        TEXT NOT NULL,
+		date            TEXT NOT NULL DEFAULT '',
+		amount          INTEGER,
+		orig_amount     INTEGER,
+		orig_currency   TEXT NOT NULL DEFAULT '',
+		entry_id        INTEGER REFERENCES entries(id) ON DELETE SET NULL,
+		skipped         INTEGER NOT NULL DEFAULT 0,
+		prev_amount     INTEGER NOT NULL,
+		prev_anchor     INTEGER NOT NULL,
+		created_at      TEXT NOT NULL
+	);
+	CREATE INDEX subscription_renewals_sub ON subscription_renewals(subscription_id, id);
+	CREATE INDEX subscription_renewals_entry ON subscription_renewals(entry_id);
+	ALTER TABLE ledger_reports ADD COLUMN renewals INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE ledger_reports ADD COLUMN renewal_days INTEGER NOT NULL DEFAULT 1;
+	ALTER TABLE ledger_reports ADD COLUMN renewals_sent TEXT NOT NULL DEFAULT '';`,
+	// Subscriptions are on or off for each ledger, by its owner, instead of
+	// for each user: a ledger is off where its owner had turned them off.
+	// Reminders come 3 days before a renewal unless one was asked for.
+	`ALTER TABLE ledgers ADD COLUMN subscriptions_off INTEGER NOT NULL DEFAULT 0;
+	UPDATE ledgers SET subscriptions_off = 1 WHERE owner_id IN (SELECT id FROM users WHERE json_extract(prefs, '$.subscriptions_off') = 1);
+	UPDATE users SET prefs = json_remove(prefs, '$.subscriptions_off');
+	UPDATE ledger_reports SET renewal_days = 3 WHERE renewals = 0 AND renewal_days = 1;`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

@@ -19,11 +19,12 @@ export function PageHeader({ title, meta, children }: { title: ReactNode; meta?:
   )
 }
 
-/** ‹ November 2026 › in a pill; the name opens a year of months to jump to. */
-export function MonthSwitch({ month, onChange }: { month: string; onChange: (m: string) => void }) {
+/** ‹ November 2026 › in a pill; the name opens a year of months to jump to. Up to max: this month, unless said otherwise. */
+export function MonthSwitch({ month, onChange, max }: { month: string; onChange: (m: string) => void; max?: string }) {
   const [open, setOpen] = useState(false)
   const [year, setYear] = useState(Number(month.slice(0, 4)))
   const now = thisMonth()
+  const last = max ?? now
   const arrow = "grid size-7 place-items-center rounded-full text-ink-2 hover:bg-wash hover:text-ink disabled:pointer-events-none disabled:opacity-30"
   return (
     <div className="flex h-8 items-center rounded-full bg-sheet px-0.5 shadow-[inset_0_0_0_1px_var(--rule-2)]">
@@ -48,7 +49,7 @@ export function MonthSwitch({ month, onChange }: { month: string; onChange: (m: 
               <ChevronLeftIcon className="size-4" />
             </button>
             <span className="font-semibold tabular-nums">{year}</span>
-            <button type="button" aria-label={t("Next year")} disabled={year >= Number(now.slice(0, 4))} onClick={() => setYear((y) => y + 1)} className={arrow}>
+            <button type="button" aria-label={t("Next year")} disabled={year >= Number(last.slice(0, 4))} onClick={() => setYear((y) => y + 1)} className={arrow}>
               <ChevronRightIcon className="size-4" />
             </button>
           </div>
@@ -59,7 +60,7 @@ export function MonthSwitch({ month, onChange }: { month: string; onChange: (m: 
                 <button
                   key={m}
                   type="button"
-                  disabled={m > now}
+                  disabled={m > last}
                   onClick={() => {
                     onChange(m)
                     setOpen(false)
@@ -78,7 +79,7 @@ export function MonthSwitch({ month, onChange }: { month: string; onChange: (m: 
           )}
         </PopoverContent>
       </Popover>
-      <button type="button" aria-label={t("Next month")} disabled={month >= now} onClick={() => onChange(shiftMonth(month, 1))} className={arrow}>
+      <button type="button" aria-label={t("Next month")} disabled={month >= last} onClick={() => onChange(shiftMonth(month, 1))} className={arrow}>
         <ChevronRightIcon className="size-4" />
       </button>
     </div>

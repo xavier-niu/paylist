@@ -307,7 +307,7 @@ func TestMCP(t *testing.T) {
 	}
 	defer s.Close()
 	tools, err := s.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 18 {
+	if err != nil || len(tools.Tools) != 21 {
 		t.Fatalf("tools: %v %v", tools, err)
 	}
 
@@ -670,5 +670,62 @@ func TestNames(t *testing.T) {
 	member := e.signIn(t, "member@example.com")
 	if code := status(t, e.do(t, member, "PUT", fmt.Sprintf("/api/admin/users/%d/name", other.ID), map[string]string{"name": "Nope"})); code != 403 {
 		t.Errorf("a member naming others: %d", code)
+	}
+}
+
+// The app's subscriptions: made, listed with a month's renewals, renewed,
+// undone and deleted; and a viewer only sees them.
+func TestSubscriptionsAPI(t *testing.T) {
+	e := newEnv(t)
+	c := e.signIn(t, "subsapi@example.com")
+	sb := decodeJSON[store.Subscription](t, e.do(t, c, "POST", "/api/subscriptions", map[string]any{
+		"name": "Gym", "amount": 200, "next_date": "2026-11-30", "today": "2026-11-24",
+	}))
+	if sb.ID == 0 || sb.Due || sb.Following != "2026-12-30" {
+		t.Fatalf("made: %+v", sb)
+	}
+	if code := status(t, e.do(t, c, "POST", "/api/subscriptions", map[string]any{"name": "x"})); code != 400 {
+		t.Errorf("one without an amount: %d", code)
+	}
+	list := decodeJSON[subscriptionList](t, e.do(t, c, "GET", "/api/subscriptions?today=2026-11-30&month=2026-11", nil))
+	if list.Due != 1 || list.Monthly != 200 || list.Yearly != 2400 || list.Month == nil || len(list.Month.Renewals) != 1 || list.Month.ToCome != 200 || list.Month.Renewals[0].Status != "due" {
+		t.Fatalf("list: %+v %+v", list, list.Month)
+	}
+	r := decodeJSON[renewed](t, e.do(t, c, "POST", fmt.Sprintf("/api/subscriptions/%d/renew", sb.ID), map[string]any{"amount": 180, "today": "2026-11-30"}))
+	if r.Renewal.EntryID == nil || r.Subscription.Amount != 180 || r.Subscription.NextDate != "2026-12-30" {
+		t.Fatalf("renew: %+v %+v", r.Renewal, r.Subscription)
+	}
+	// The twelve months up to December: November's 180 among them.
+	list = decodeJSON[subscriptionList](t, e.do(t, c, "GET", "/api/subscriptions?today=2026-11-30&month=2026-12", nil))
+	if ms := list.Month.Months; len(ms) != 12 || ms[0].Month != "2026-01" || ms[10].Total != 180 || ms[10].Count != 1 || ms[11].Total != 0 {
+		t.Errorf("months: %+v", list.Month.Months)
+	}
+	rs := decodeJSON[[]store.Renewal](t, e.do(t, c, "GET", fmt.Sprintf("/api/subscriptions/%d/renewals", sb.ID), nil))
+	if len(rs) != 1 || *rs[0].Amount != 180 {
+		t.Errorf("renewals: %+v", rs)
+	}
+	r = decodeJSON[renewed](t, e.do(t, c, "POST", fmt.Sprintf("/api/subscriptions/%d/undo", sb.ID), map[string]any{}))
+	if r.Subscription.Amount != 200 || r.Subscription.NextDate != "2026-11-30" {
+		t.Errorf("undo: %+v", r.Subscription)
+	}
+	if code := status(t, e.do(t, c, "POST", fmt.Sprintf("/api/subscriptions/%d/undo", sb.ID), map[string]any{})); code != 400 {
+		t.Errorf("undo with nothing to undo: %d", code)
+	}
+
+	// A viewer sees them, and can't change them.
+	v := e.signIn(t, "subsviewer@example.com")
+	ls := decodeJSON[struct {
+		Ledgers []store.Ledger `json:"ledgers"`
+	}](t, e.do(t, c, "GET", "/api/ledgers", nil))
+	lid := ls.Ledgers[0].ID
+	e.do(t, c, "POST", fmt.Sprintf("/api/ledgers/%d/members", lid), map[string]string{"email": "subsviewer@example.com", "role": "viewer"})
+	if code := status(t, e.do(t, v, "GET", fmt.Sprintf("/api/subscriptions?ledger=%d", lid), nil)); code != 200 {
+		t.Errorf("a viewer listing: %d", code)
+	}
+	if code := status(t, e.do(t, v, "DELETE", fmt.Sprintf("/api/subscriptions/%d?ledger=%d", sb.ID, lid), nil)); code != 403 {
+		t.Errorf("a viewer deleting: %d", code)
+	}
+	if code := status(t, e.do(t, c, "DELETE", fmt.Sprintf("/api/subscriptions/%d", sb.ID), nil)); code != 200 {
+		t.Errorf("delete: %d", code)
 	}
 }

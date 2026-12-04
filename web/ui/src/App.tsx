@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { BotIcon, CheckIcon, ChevronsUpDownIcon, LayoutDashboardIcon, LogOutIcon, PlusIcon, UsersIcon, MenuIcon, NotebookTextIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, SettingsIcon, type LucideIcon } from "lucide-react"
+import { BotIcon, CheckIcon, ChevronsUpDownIcon, LayoutDashboardIcon, LogOutIcon, PlusIcon, RepeatIcon, UsersIcon, MenuIcon, NotebookTextIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, SettingsIcon, type LucideIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { EntryDialog } from "@/components/entry-dialog"
 import { NewLedgerDialog } from "@/components/ledger-dialog"
+import { RenewalBar } from "@/components/renewal-bar"
 import { LedgerSettingsDialog } from "@/components/ledger-settings"
 import { Logo, Wordmark } from "@/components/logo"
 import {
@@ -16,7 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/ui/spinner"
 import { Toaster } from "@/components/ui/sonner"
-import { api, money, monthLabel, plainAmount, setCurrentLedger, setSignedOutHandler, thisMonth, type Config, type Entry, type GroupTotal, type Ledger, type ModelSettings, type MonthTotal, type Options, type User } from "@/lib/api"
+import { api, money, monthLabel, plainAmount, setCurrentLedger, setSignedOutHandler, thisMonth, type Config, type Entry, type GroupTotal, type Ledger, type ModelSettings, type MonthTotal, type Options, type Subscription, type User } from "@/lib/api"
 import { AppContext, applyTheme, type AppState } from "@/lib/state"
 import { loadPinyin } from "@/lib/search"
 import * as agentRuns from "@/lib/agent-runs"
@@ -27,9 +28,10 @@ import { LoginView } from "@/views/login-view"
 import { SettingsView } from "@/views/settings-view"
 import { OverviewView } from "@/views/overview-view"
 import { LedgerView } from "@/views/ledger-view"
+import { SubscriptionsView } from "@/views/subscriptions-view"
 import { setLanguage, t, tn, useLang } from "@/lib/i18n"
 
-type Route = "overview" | "ledger" | "agent" | "settings"
+type Route = "overview" | "ledger" | "subscriptions" | "agent" | "settings"
 
 const SIDEBAR_KEY = "paylist-sidebar"
 
@@ -39,6 +41,7 @@ const RECENT_MONTHS = 5
 const NAV: { route: Route; label: () => string; icon: LucideIcon }[] = [
   { route: "overview", label: () => t("Overview"), icon: LayoutDashboardIcon },
   { route: "ledger", label: () => t("Ledger"), icon: NotebookTextIcon },
+  { route: "subscriptions", label: () => t("Subscriptions"), icon: RepeatIcon },
   { route: "agent", label: () => t("Agent"), icon: BotIcon },
 ]
 
@@ -49,7 +52,7 @@ if (/^#\/agent\/./.test(location.hash)) history.replaceState(null, "", "#/agent"
 
 function readRoute(): { route: Route; arg: string; arg2: string } {
   const [, route = "", arg = "", arg2 = ""] = location.hash.split("/")
-  const known = ["overview", "ledger", "agent", "settings"]
+  const known = ["overview", "ledger", "subscriptions", "agent", "settings"]
   // Old addresses still work: #/table/… was the ledger, #/stats the overview.
   const r = ({ table: "ledger", stats: "overview" } as Record<string, string>)[route] ?? route
   // The overview is the start page.
@@ -96,6 +99,9 @@ export function App() {
   }
   const [byType, setByType] = useState<GroupTotal[]>([])
   const [months, setMonths] = useState<MonthTotal[]>([])
+  // The subscriptions whose renewal waits to be confirmed: how many, beside
+  // their page's name, and the bar above the other pages.
+  const [dueSubs, setDueSubs] = useState<Subscription[]>([])
   const [allMonths, setAllMonths] = useState(false)
   const [form, setForm] = useState<{ open: boolean; entry?: Entry | null }>({ open: false })
   const [refunding, setRefunding] = useState(false)
@@ -177,6 +183,19 @@ export function App() {
   }, [])
 
   const signedIn = !!session
+  // Subscriptions, unless the open ledger's owner has turned them off.
+  const subsOn = !!session && !(ledgers.find((l) => l.id === ledgerID) ?? ledgers[0])?.subscriptions_off
+  useEffect(() => {
+    if (!subsOn) return setDueSubs([])
+    let live = true
+    api
+      .subscriptions()
+      .then((l) => live && setDueSubs(l.subscriptions.filter((s) => s.due)))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [subsOn, tableVersion, ledgerID])
   useEffect(() => {
     if (!signedIn) return
     api
@@ -355,10 +374,15 @@ export function App() {
       </div>
 
       <nav className="mt-3 grid gap-0.5" aria-label={t("Pages")}>
-        {NAV.map(({ route, label, icon: Icon }) => (
+        {NAV.filter((n) => n.route !== "subscriptions" || subsOn).map(({ route, label, icon: Icon }) => (
           <a key={route} href={route === "agent" && lastChat ? `#/agent/${lastChat}` : `#/${route}`} onClick={go} className="side-item" aria-current={loc.route === route ? "page" : undefined}>
             <Icon /> {label()}
             {route === "agent" && agentWorking && <Spinner className="ml-auto size-3.5 text-ink-2" aria-label={t("The agent is working")} />}
+            {route === "subscriptions" && dueSubs.length > 0 && (
+              <span className="ml-auto grid h-5 min-w-5 place-items-center rounded-full bg-blue px-1.5 text-[11.5px] font-medium text-white tabular-nums" title={tn(dueSubs.length, "{n} to confirm", "{n} to confirm")}>
+                {dueSubs.length}
+              </span>
+            )}
           </a>
         ))}
       </nav>
@@ -481,9 +505,11 @@ export function App() {
             </button>
             <Wordmark />
           </header>
+          {loc.route !== "subscriptions" && dueSubs.length > 0 && <RenewalBar due={dueSubs} />}
           <main className="flex min-h-0 flex-1 flex-col">
             {loc.route === "ledger" && <LedgerView month={ledgerMonth} typeParam={loc.arg2} setMonth={(m) => (location.hash = `#/ledger/${m}`)} />}
             {loc.route === "overview" && <OverviewView />}
+            {loc.route === "subscriptions" && (subsOn ? <SubscriptionsView /> : <SubscriptionsOff owner={ledger.role === "owner"} onOpenSettings={() => setLedgerSettings(ledger.id)} />)}
             {loc.route === "agent" && <AgentView chatId={loc.arg} />}
             {loc.route === "settings" && <SettingsView />}
           </main>
@@ -495,5 +521,20 @@ export function App() {
       <NewLedgerDialog open={newLedger} onOpenChange={setNewLedger} currency={ledger.currency} onCreated={(l) => void reloadLedgers(l.id)} />
       <Toaster position="bottom-center" />
     </AppContext.Provider>
+  )
+}
+
+/** The subscriptions page, turned off: where to turn it on. */
+function SubscriptionsOff({ owner, onOpenSettings }: { owner: boolean; onOpenSettings: () => void }) {
+  return (
+    <div className="mx-auto grid w-full max-w-[520px] gap-3 px-6 py-20 text-center">
+      <h1 className="text-[17px] font-semibold">{t("Subscriptions are turned off for this ledger")}</h1>
+      <p className="text-[13.5px] text-ink-2">{owner ? t("Turn them on in Ledger settings.") : t("Its owner can turn them on in Ledger settings.")}</p>
+      {owner && (
+        <button type="button" className="btn quiet mx-auto mt-2" onClick={onOpenSettings}>
+          {t("Ledger settings")}
+        </button>
+      )}
+    </div>
   )
 }

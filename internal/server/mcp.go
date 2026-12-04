@@ -29,7 +29,9 @@ import (
 
 const mcpInstructions = `Paylist is the user's personal spending ledger. Each entry has a name, a type, an amount, a date (YYYY-MM-DD) and the card it was paid with; type and card are choices from lists of options. The ledger is kept month by month. The user may have several ledgers, their own and others shared with them (list_ledgers); every tool takes one by name or id, and without one uses the ledger last open in Paylist. A viewer can only read a ledger. get_profile gives a ledger's currency and today's date.
 
-Read it with list_entries (one month, a date range, a type, a card or a name), get_stats (a month's totals by day, by type and by card, against the usual and the year before, and the months before), list_months (every month with entries) and get_history (who created or changed an entry, and what). Change it with add_entries (several at once), update_entry and delete_entries. list_options shows the types and cards, with when each was last used; manage_option creates, renames, recolors, deletes or reorders them. manage_ledger makes a ledger, or renames, re-currencies, deletes or leaves one; ledger_people shows who has one, and its owner shares it. channels sets up where the user is sent messages (webhooks, Slack, …); ledger_reports sets which of a ledger's reports (daily, weekly, monthly: a brief note on spending against the usual) they get on them, and when, and previews or sends one.
+Read it with list_entries (one month, a date range, a type, a card or a name), get_stats (a month's totals by day, by type and by card, against the usual and the year before, and the months before), list_months (every month with entries) and get_history (who created or changed an entry, and what). Change it with add_entries (several at once), update_entry and delete_entries. list_options shows the types and cards, with when each was last used; manage_option creates, renames, recolors, deletes or reorders them. manage_ledger makes a ledger, or renames, re-currencies, deletes or leaves one, or turns its subscriptions on or off; ledger_people shows who has one, and its owner shares it. channels sets up where the user is sent messages (webhooks, Slack, …); ledger_reports sets which of a ledger's reports (daily, weekly, monthly: a brief note on spending against the usual; and reminders of subscriptions renewing) they get on them, and when, and previews or sends one.
+
+A ledger also keeps subscriptions: what is paid for every so many days, weeks, months or years, with when each renews next. list_subscriptions shows them, what they come to a month, what they're expected to renew for in the months ahead, and with a month, how much of its spending they were, its renewals and how they moved over the year up to it (what they came to a month in each month, and the prices that changed); manage_subscription adds, changes, cancels, resumes or deletes one. A renewal is never recorded by itself: when one comes (due), confirm it with renew_subscription once the user says it was paid (with the date and amount it actually was), skip it, or undo the last. Confirming adds an entry to the ledger, unless it was paid from a balance (an app store's, a wallet's) whose top-up is in the ledger already: then only the renewal is recorded. A monthly one renews on the same day each month, or a shorter month's last day. A renewal's entry is an ordinary entry named after its subscription: when part of it is paid back (by an employer, say), take that off it with refund. (A ledger's owner can turn its subscriptions off, in Paylist or with manage_ledger: then these tools refuse that ledger, and its reminders stop; what it kept stays.)
 
 Amounts are in the ledger's currency. For one paid in another, give add_entries, update_entry or refund its currency: it's converted at that day's rate (get_exchange_rate shows rates) and what was paid is kept beside it. When adding entries, reuse an existing type and card whose name fits before making new ones; when the user names something without its amount, type or card, suggest_entries shows how it was entered before. For a refund, use refund: it deletes the purchase it undoes, takes part off one picked by id, or records the refund as a negative amount when none matches (suggest_entries with refunds finds the names of refunds recorded so before). Delete only what the user asked to delete.`
 
@@ -150,10 +152,12 @@ type mcpRateIn struct {
 	Date string `json:"date,omitempty" jsonschema:"YYYY-MM-DD; today when left out"`
 }
 type mcpManageLedgerIn struct {
-	Action   string `json:"action" jsonschema:"create, rename, currency, delete or leave"`
+	Action   string `json:"action" jsonschema:"create, rename, currency, subscriptions, delete or leave"`
 	Ledger   string `json:"ledger,omitempty" jsonschema:"the ledger to rename, change, delete or leave, by name or id; the one last open in Paylist when left out"`
 	Name     string `json:"name,omitempty" jsonschema:"create: the new ledger's name; rename: its new name"`
 	Currency string `json:"currency,omitempty" jsonschema:"create or currency: an ISO code such as CNY or USD (create: the user's usual one when left out)"`
+	// Subscriptions turns them on or off for the ledger.
+	Subscriptions string `json:"subscriptions,omitempty" jsonschema:"subscriptions: on or off, for everyone who has the ledger (off: its subscriptions are kept, but the subscription tools refuse it)"`
 }
 type mcpManageLedgerOut struct {
 	Ledger *store.Ledger `json:"ledger,omitempty"`
@@ -178,6 +182,53 @@ type mcpProfileOut struct {
 	Language string `json:"language" jsonschema:"en, zh, or system (the browser's)"`
 	Today    string `json:"today" jsonschema:"today's date, YYYY-MM-DD"`
 	Weekday  string `json:"weekday"`
+}
+
+type mcpSubsIn struct {
+	Ledger string `json:"ledger,omitempty" jsonschema:"the ledger, by name or id (list_ledgers shows them); the one last open in Paylist when left out"`
+	Month  string `json:"month,omitempty" jsonschema:"a month, YYYY-MM: its renewals come too, those confirmed (paid or skipped) and those to come (due or upcoming), with their totals, what the renewals came to in each of the twelve months up to it, what the running subscriptions came to a month in each of those months (cost: the trend), the prices that changed in them, and what of the ledger's spending in the month the subscriptions' entries came to"`
+	ID     int64  `json:"id,omitempty" jsonschema:"a subscription's id: its renewals come too, the latest first"`
+}
+
+type mcpSubsOut struct {
+	subscriptionList
+	Renewals []store.Renewal `json:"renewals,omitempty" jsonschema:"with id: the subscription's renewals, the latest first: when each was due and paid, what it was in the ledger's currency (and in another), the entry it added (none when paid from a balance), or skipped"`
+}
+
+type mcpManageSubIn struct {
+	Ledger    string   `json:"ledger,omitempty" jsonschema:"the ledger, by name or id (list_ledgers shows them); the one last open in Paylist when left out"`
+	Action    string   `json:"action" jsonschema:"create, update, cancel, resume or delete"`
+	ID        int64    `json:"id,omitempty" jsonschema:"update, cancel, resume or delete: the subscription's id, from list_subscriptions"`
+	Name      *string  `json:"name,omitempty" jsonschema:"create or update: what it is, such as Netflix; its renewals' entries get this name"`
+	Amount    *float64 `json:"amount,omitempty" jsonschema:"create or update: what each renewal costs, in its currency"`
+	Currency  *string  `json:"currency,omitempty" jsonschema:"create or update: the currency it's charged in, an ISO code such as USD; the ledger's when left out"`
+	Type      *string  `json:"type,omitempty" jsonschema:"create or update: the type its renewals' entries get; a new name creates the option"`
+	Card      *string  `json:"card,omitempty" jsonschema:"create or update: the card it's paid with, which its renewals' entries get (none for one paid from a balance, in_ledger false); a new name creates the option"`
+	Every     *int     `json:"every,omitempty" jsonschema:"create or update: it renews every this many units (1 by default)"`
+	Unit      *string  `json:"unit,omitempty" jsonschema:"create or update: day, week, month (the default) or year"`
+	NextDate  *string  `json:"next_date,omitempty" jsonschema:"create, update or resume: when it renews next, YYYY-MM-DD; for months and years, its day becomes the day of the month it renews on"`
+	StartedOn *string  `json:"started_on,omitempty" jsonschema:"create or update, instead of next_date: the day it started (was first paid), YYYY-MM-DD; it renews next a cycle on from it, the first such day from today, on its day of the month"`
+	InLedger  *bool    `json:"in_ledger,omitempty" jsonschema:"create or update: whether confirming a renewal adds an entry (true by default); false for one paid from a balance, such as an app store's or a wallet's, whose top-up is in the ledger already"`
+	Note      *string  `json:"note,omitempty" jsonschema:"create or update: a note, such as the account it's on"`
+	Date      string   `json:"date,omitempty" jsonschema:"cancel: the day it was cancelled; today when left out"`
+}
+
+type mcpManageSubOut struct {
+	Subscription *store.Subscription `json:"subscription,omitempty"`
+	Deleted      bool                `json:"deleted,omitempty"`
+}
+
+type mcpRenewIn struct {
+	Ledger   string   `json:"ledger,omitempty" jsonschema:"the ledger, by name or id (list_ledgers shows them); the one last open in Paylist when left out"`
+	ID       int64    `json:"id" jsonschema:"the subscription's id, from list_subscriptions"`
+	Action   string   `json:"action,omitempty" jsonschema:"confirm (the default): its next renewal was paid; skip: it wasn't charged this time; undo: take back its latest renewal, confirmed or skipped (deleting the entry it added)"`
+	Date     string   `json:"date,omitempty" jsonschema:"confirm: when it was paid, YYYY-MM-DD; the day it was due when left out"`
+	Amount   *float64 `json:"amount,omitempty" jsonschema:"confirm: what was paid, in currency; the subscription's amount when left out. It becomes the subscription's amount, for the renewals after"`
+	Currency string   `json:"currency,omitempty" jsonschema:"confirm: the currency amount is in; the subscription's when left out. Another than the ledger's is converted at the date's rate, and what was paid kept beside it; if no rate can be found, give the amount in the ledger's currency"`
+	InLedger *bool    `json:"in_ledger,omitempty" jsonschema:"confirm: whether it adds an entry to the ledger; the subscription's setting when left out (false: paid from a balance)"`
+	Type     *string  `json:"type,omitempty" jsonschema:"confirm: the entry's type; the subscription's when left out"`
+	Card     *string  `json:"card,omitempty" jsonschema:"confirm: the entry's card; the subscription's when left out"`
+	NextDate string   `json:"next_date,omitempty" jsonschema:"confirm or skip: when it renews after, YYYY-MM-DD; the subscription's following date when left out (the same day of the month, or a shorter month's last)"`
 }
 
 // mcpLedgerIn is a tool's input that is only which ledger.
@@ -210,22 +261,24 @@ type mcpChannelsOut struct {
 }
 
 type mcpReportsIn struct {
-	Ledger   string   `json:"ledger,omitempty" jsonschema:"the ledger, by name or id (list_ledgers shows them); the one last open in Paylist when left out"`
-	Action   string   `json:"action,omitempty" jsonschema:"get (the default), set, preview or send"`
-	Daily    *bool    `json:"daily,omitempty" jsonschema:"set: send the daily report (the day before), or stop it; unchanged when left out"`
-	Weekly   *bool    `json:"weekly,omitempty" jsonschema:"set: send the weekly report (the week before, Monday to Sunday) on Mondays, or stop it"`
-	Monthly  *bool    `json:"monthly,omitempty" jsonschema:"set: send the monthly report (the month before) on the 1st, or stop it"`
-	Time     string   `json:"time,omitempty" jsonschema:"set: the time of day to send them, HH:MM"`
-	Timezone string   `json:"timezone,omitempty" jsonschema:"set: the time zone time is in, an IANA name such as Asia/Shanghai; unchanged when left out"`
-	Language string   `json:"language,omitempty" jsonschema:"set: the language they're written in, en or zh; preview or send: this time only"`
-	AI       *bool    `json:"ai,omitempty" jsonschema:"set: whether the user's AI model adds a suggestion to each report; turning it on needs a model chosen in Paylist's Settings (ai_ready)"`
-	Channels *[]int64 `json:"channels,omitempty" jsonschema:"set: the ids of the user's channels to send them to (the channels tool lists them); unchanged when left out"`
-	Period   string   `json:"period,omitempty" jsonschema:"preview or send: daily (the default), weekly or monthly"`
+	Ledger      string   `json:"ledger,omitempty" jsonschema:"the ledger, by name or id (list_ledgers shows them); the one last open in Paylist when left out"`
+	Action      string   `json:"action,omitempty" jsonschema:"get (the default), set, preview or send"`
+	Daily       *bool    `json:"daily,omitempty" jsonschema:"set: send the daily report (the day before), or stop it; unchanged when left out"`
+	Weekly      *bool    `json:"weekly,omitempty" jsonschema:"set: send the weekly report (the week before, Monday to Sunday) on Mondays, or stop it"`
+	Monthly     *bool    `json:"monthly,omitempty" jsonschema:"set: send the monthly report (the month before) on the 1st, or stop it"`
+	Time        string   `json:"time,omitempty" jsonschema:"set: the time of day to send them, HH:MM"`
+	Timezone    string   `json:"timezone,omitempty" jsonschema:"set: the time zone time is in, an IANA name such as Asia/Shanghai; unchanged when left out"`
+	Language    string   `json:"language,omitempty" jsonschema:"set: the language they're written in, en or zh; preview or send: this time only"`
+	AI          *bool    `json:"ai,omitempty" jsonschema:"set: whether the user's AI model adds a suggestion to each report; turning it on needs a model chosen in Paylist's Settings (ai_ready)"`
+	Channels    *[]int64 `json:"channels,omitempty" jsonschema:"set: the ids of the user's channels to send them to (the channels tool lists them); unchanged when left out"`
+	Renewals    *bool    `json:"renewals,omitempty" jsonschema:"set: send a reminder of the subscriptions renewing soon (and those still to confirm) on the days some renew, or stop it"`
+	RenewalDays *int     `json:"renewal_days,omitempty" jsonschema:"set: how many days before a renewal the reminder comes, 0 (on the day) to 30; renewals due that day come in it too"`
+	Period      string   `json:"period,omitempty" jsonschema:"preview or send: daily (the default), weekly, monthly or renewals"`
 }
 
 type mcpReportsOut struct {
 	Ledger  string          `json:"ledger"`
-	Reports store.Reports   `json:"reports" jsonschema:"which reports the user gets of the ledger, at what time (HH:MM) in which time zone (empty: the server's), in which language (empty: the account's), with a suggestion by their AI model or not (only when ai_ready: they have one), on which channels"`
+	Reports store.Reports   `json:"reports" jsonschema:"which reports the user gets of the ledger, at what time (HH:MM) in which time zone (empty: the server's), in which language (empty: the account's), with a suggestion by their AI model or not (only when ai_ready: they have one), on which channels; and whether reminders of renewals come, renewal_days before"`
 	Report  *report         `json:"report,omitempty" jsonschema:"preview or send: the report: its title, its text (the note, and the AI suggestion when there is one) and its figures"`
 	Sent    []store.Channel `json:"sent_to,omitempty" jsonschema:"send: the channels it went to, each saying why if it failed"`
 }
@@ -565,6 +618,153 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
+		Name: "list_subscriptions",
+		Description: "The ledger's subscriptions: what each costs, in which currency, how often it renews (every so many days, weeks, months or years, on anchor_day of the month), " +
+			"when next (next_date, and following, the one after), whether its renewals add an entry (in_ledger; false: paid from a balance), how many were confirmed and what they came to, " +
+			"and whether it's due: its next renewal has come and waits to be confirmed (renew_subscription). Due ones come first; cancelled ones (ended_on) last. " +
+			"With what the running ones come to a month and a year in the ledger's currency, and what they're expected to renew for in each of the twelve months ahead (ahead). With month, that month's renewals too, what of the ledger's spending in it the subscriptions' entries came to (spending, from_subscriptions), and the trend over the twelve months up to it: what the renewals came to in each, what the running ones came to a month in each (cost), and the prices that changed; with id, that subscription's renewals.",
+		Annotations: &mcp.ToolAnnotations{Title: "List subscriptions", ReadOnlyHint: true, OpenWorldHint: &no},
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in mcpSubsIn) (*mcp.CallToolResult, mcpSubsOut, error) {
+		ctx, l, err := ledger(ctx, req, in.Ledger, false)
+		if err != nil {
+			return nil, mcpSubsOut{}, err
+		}
+		if l.SubscriptionsOff {
+			return nil, mcpSubsOut{}, errSubscriptionsOff(l)
+		}
+		if in.Month != "" {
+			if _, err := store.ParseMonth(in.Month); err != nil {
+				return nil, mcpSubsOut{}, errors.New(sentence(err))
+			}
+		}
+		list, err := s.subscriptionList(ctx, l, in.Month, time.Now())
+		if err != nil {
+			return nil, mcpSubsOut{}, err
+		}
+		out := mcpSubsOut{subscriptionList: *list}
+		if in.ID != 0 {
+			if out.Renewals, err = st.Renewals(ctx, l.ID, in.ID); errors.Is(err, store.ErrNotFound) {
+				return nil, mcpSubsOut{}, fmt.Errorf("there is no subscription %d", in.ID)
+			} else if err != nil {
+				return nil, mcpSubsOut{}, err
+			}
+		}
+		return nil, out, nil
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "manage_subscription",
+		Description: "Add a subscription to the ledger (create: its name, amount, and either the day it started, started_on, from which Paylist works out when it renews next, or that date exactly, next_date; it repeats monthly unless every and unit say otherwise), " +
+			"change one (update: only the fields given), cancel one (it stops renewing; its renewals stay), resume one cancelled (with next_date, when it renews next), " +
+			"or delete one and the record of its renewals (the entries they added stay). Confirm with the user before deleting.",
+		Annotations: &mcp.ToolAnnotations{Title: "Manage a subscription", DestructiveHint: &yes, OpenWorldHint: &no},
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in mcpManageSubIn) (*mcp.CallToolResult, mcpManageSubOut, error) {
+		ctx, l, err := ledger(ctx, req, in.Ledger, true)
+		if err != nil {
+			return nil, mcpManageSubOut{}, err
+		}
+		if l.SubscriptionsOff {
+			return nil, mcpManageSubOut{}, errSubscriptionsOff(l)
+		}
+		today := time.Now()
+		change := store.SubscriptionInput{Name: in.Name, Amount: in.Amount, Currency: in.Currency, Type: in.Type, Card: in.Card,
+			Every: in.Every, Unit: in.Unit, NextDate: in.NextDate, StartedOn: in.StartedOn, InLedger: in.InLedger, Note: in.Note}
+		var sb *store.Subscription
+		switch in.Action {
+		case "create":
+			sb, err = st.CreateSubscription(ctx, l.ID, change, today)
+		case "update":
+			sb, err = st.UpdateSubscription(ctx, l.ID, in.ID, change, today)
+		case "cancel":
+			on := strings.TrimSpace(in.Date)
+			if on == "" {
+				on = today.Format("2006-01-02")
+			}
+			sb, err = st.UpdateSubscription(ctx, l.ID, in.ID, store.SubscriptionInput{EndedOn: &on}, today)
+		case "resume":
+			none := ""
+			sb, err = st.UpdateSubscription(ctx, l.ID, in.ID, store.SubscriptionInput{EndedOn: &none, NextDate: in.NextDate}, today)
+		case "delete":
+			if err = st.DeleteSubscription(ctx, l.ID, in.ID); err == nil {
+				return nil, mcpManageSubOut{Deleted: true}, nil
+			}
+		default:
+			err = fmt.Errorf("action is %q: use create, update, cancel, resume or delete", in.Action)
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			err = fmt.Errorf("there is no subscription %d; list_subscriptions shows them", in.ID)
+		}
+		if err != nil {
+			return nil, mcpManageSubOut{}, errors.New(sentence(err))
+		}
+		return nil, mcpManageSubOut{Subscription: sb}, nil
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
+		Name: "renew_subscription",
+		Description: "Confirm a subscription's next renewal as paid, skip it, or undo the latest. Confirm only what the user says was paid: " +
+			"by default it was paid on the day it was due, at the subscription's amount; give the date and amount it actually was. " +
+			"Confirming adds an entry with the subscription's name, type and card, unless it was paid from a balance (in_ledger false, the subscription's setting by default), " +
+			"and the amount paid becomes the subscription's. Either way it then renews next on next_date, or its following date. " +
+			"A renewal can be confirmed before it's due, paid early: it still renews next a cycle after the day it was due, not the day it was paid (due Nov 20, paid Nov 18: next Dec 20). Undo deletes the entry the latest renewal added and puts the subscription back as it was.",
+		Annotations: &mcp.ToolAnnotations{Title: "Renew a subscription", DestructiveHint: &yes, OpenWorldHint: &no},
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in mcpRenewIn) (*mcp.CallToolResult, renewed, error) {
+		ctx, l, err := ledger(ctx, req, in.Ledger, true)
+		if err != nil {
+			return nil, renewed{}, err
+		}
+		if l.SubscriptionsOff {
+			return nil, renewed{}, errSubscriptionsOff(l)
+		}
+		today := time.Now()
+		var out renewed
+		switch in.Action {
+		case "", "confirm", "skip":
+			sb, gerr := st.GetSubscription(ctx, l.ID, in.ID, today)
+			if gerr != nil {
+				err = gerr
+				break
+			}
+			ri := store.RenewInput{Skip: in.Action == "skip", InLedger: in.InLedger, Type: in.Type, Card: in.Card}
+			if in.NextDate != "" {
+				ri.NextDate = &in.NextDate
+			}
+			if !ri.Skip {
+				date := strings.TrimSpace(in.Date)
+				if date == "" {
+					date = sb.NextDate
+				}
+				ri.Date = &date
+				amount, cur := sb.Amount, sb.Currency
+				if in.Amount != nil {
+					amount = *in.Amount
+				}
+				if c := strings.TrimSpace(in.Currency); c != "" {
+					cur = strings.ToUpper(c)
+				}
+				v, orig, origCur, cerr := s.inLedgerCurrency(ctx, l, cur, amount, date)
+				if cerr != nil {
+					err = cerr
+					break
+				}
+				ri.Amount, ri.OrigAmount, ri.OrigCurrency = &v, orig, origCur
+			}
+			out.Renewal, out.Subscription, err = st.Renew(ctx, l.ID, in.ID, ri, today)
+		case "undo":
+			out.Renewal, out.Subscription, err = st.UndoRenewal(ctx, l.ID, in.ID, 0, today)
+		default:
+			err = fmt.Errorf("action is %q: use confirm, skip or undo", in.Action)
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			err = fmt.Errorf("there is no subscription %d; list_subscriptions shows them", in.ID)
+		}
+		if err != nil {
+			return nil, renewed{}, errors.New(sentence(err))
+		}
+		return nil, out, nil
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_ledgers",
 		Description: "The user's ledgers: their own and those shared with them, with their role in each. Other tools take a ledger by name or id; without one they use the ledger last open in Paylist.",
 		Annotations: &mcp.ToolAnnotations{Title: "List ledgers", ReadOnlyHint: true, OpenWorldHint: &no},
@@ -632,8 +832,8 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "manage_ledger",
-		Description: "Make a ledger of the user's own (create, with a name and a currency), or, as its owner, rename one, change its currency (amounts aren't converted) " +
-			"or delete it with all its entries (never the user's last); or leave one shared with them. Confirm with the user before deleting.",
+		Description: "Make a ledger of the user's own (create, with a name and a currency), or, as its owner, rename one, change its currency (amounts aren't converted), " +
+			"turn its subscriptions on or off (subscriptions_off in a ledger says which), or delete it with all its entries (never the user's last); or leave one shared with them. Confirm with the user before deleting.",
 		Annotations: &mcp.ToolAnnotations{Title: "Manage a ledger", DestructiveHint: &yes, OpenWorldHint: &no},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in mcpManageLedgerIn) (*mcp.CallToolResult, mcpManageLedgerOut, error) {
 		u, _, err := caller(req)
@@ -664,6 +864,13 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 			err = st.UpdateLedger(ctx, l.ID, &in.Name, nil)
 		case "currency":
 			err = st.UpdateLedger(ctx, l.ID, nil, &in.Currency)
+		case "subscriptions":
+			switch in.Subscriptions {
+			case "on", "off":
+				err = st.SetLedgerSubscriptions(ctx, l.ID, in.Subscriptions == "off")
+			default:
+				return nil, mcpManageLedgerOut{}, fmt.Errorf("subscriptions is %q: use on or off", in.Subscriptions)
+			}
 		case "delete":
 			err = st.DeleteLedger(ctx, u.ID, l.ID)
 		case "leave":
@@ -672,7 +879,7 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 			}
 			err = st.RemoveLedgerMember(ctx, l.ID, u.ID)
 		default:
-			return nil, mcpManageLedgerOut{}, fmt.Errorf("action is %q: use create, rename, currency, delete or leave", in.Action)
+			return nil, mcpManageLedgerOut{}, fmt.Errorf("action is %q: use create, rename, currency, subscriptions, delete or leave", in.Action)
 		}
 		if err != nil {
 			return nil, mcpManageLedgerOut{}, errors.New(sentence(err))
@@ -778,7 +985,7 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "ledger_reports",
 		Description: "The reports the user gets of a ledger, on channels of theirs (the channels tool): daily (the day before), weekly (the week before, " +
-			"sent on Mondays) and monthly (the month before, sent on the 1st), at the time of day set. A report is a brief note on how the period compares " +
+			"sent on Mondays) and monthly (the month before, sent on the 1st), at the time of day set; and renewals, a reminder of the subscriptions renewing renewal_days later, on the days some do, with those renewing that day and those still to confirm. A report is a brief note on how the period compares " +
 			"with the usual and which types rose or fell most; with ai on, the user's AI model, after looking into the ledger with the tools that read it, adds a short paragraph on what was unusual and what is behind it, with a suggestion or two to keep the next period at or below its usual, and a link to ask the agent more. " +
 			"get shows the settings; set changes them; preview shows a report as it would be sent today; send sends it now.",
 		Annotations: &mcp.ToolAnnotations{Title: "A ledger's reports", DestructiveHint: &no, OpenWorldHint: &yes},
@@ -816,6 +1023,12 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 			if in.AI != nil {
 				r.AI = *in.AI
 			}
+			if in.Renewals != nil {
+				r.Renewals = *in.Renewals
+			}
+			if in.RenewalDays != nil {
+				r.RenewalDays = *in.RenewalDays
+			}
 			_, err = s.saveReports(ctx, l.ID, u.ID, r, time.Now())
 		case "preview":
 			out.Report, _, err = s.ledgerReport(ctx, u, l, in.Period, "", in.Language, time.Now())
@@ -836,16 +1049,31 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 	return srv
 }
 
+// errSubscriptionsOff refuses a subscription tool a ledger whose owner has
+// turned them off.
+func errSubscriptionsOff(l *store.Ledger) error {
+	return fmt.Errorf("subscriptions are turned off for %q; its owner can turn them on with manage_ledger (action subscriptions, subscriptions on)", l.Name)
+}
+
+// tokenUser is the user an agent token is for, from a request's token info.
+func tokenUser(info *auth.TokenInfo) *store.User {
+	if info != nil {
+		if u, ok := info.Extra["user"].(*store.User); ok {
+			return u
+		}
+	}
+	return nil
+}
+
 // mcpHandler serves /mcp. Requests without a valid agent token get 401.
 func (s *Server) mcpHandler() http.Handler {
-	srv := s.newMCPServer(func(req *mcp.CallToolRequest) (*store.User, string, error) {
-		if info := req.Extra.TokenInfo; info != nil {
-			if u, ok := info.Extra["user"].(*store.User); ok {
-				return u, "", nil
-			}
+	caller := func(req *mcp.CallToolRequest) (*store.User, string, error) {
+		if u := tokenUser(req.Extra.TokenInfo); u != nil {
+			return u, "", nil
 		}
 		return nil, "", errors.New("send an agent token: Authorization: Bearer plt_…")
-	}, "mcp")
+	}
+	srv := s.newMCPServer(caller, "mcp")
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{
 		Stateless:    true,
 		JSONResponse: true,

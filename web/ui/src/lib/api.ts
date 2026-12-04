@@ -16,6 +16,8 @@ export interface Ledger {
   owner: string
   members: number
   created_at: string
+  /** Subscriptions turned off for the ledger by its owner: no page, reminders or tools for them there. */
+  subscriptions_off: boolean
 }
 
 export interface FxRate {
@@ -228,6 +230,9 @@ export interface ChannelInput {
 
 export type ReportPeriod = "daily" | "weekly" | "monthly"
 
+/** What can be sent: a report on spending, or a reminder of renewals. */
+export type ReportKind = ReportPeriod | "renewals"
+
 /** Which of a ledger's reports you get, when, in which language, on which channels. */
 export interface Reports {
   daily: boolean
@@ -240,15 +245,115 @@ export interface Reports {
   ai: boolean
   ai_ready: boolean
   channels: number[]
+  /** A reminder of the subscriptions renewing renewal_days later (0: that day), on the days some do. */
+  renewals: boolean
+  renewal_days: number
 }
 
 /** A report, as it would be sent. */
 export interface Report {
-  period: ReportPeriod
+  period: ReportKind
   from: string
   to: string
   title: string
   text: string
+}
+
+export type CycleUnit = "day" | "week" | "month" | "year"
+
+/** Something paid for every so often. Its amount is in its own currency; it renews next on next_date, and is due once that has come. */
+export interface Subscription {
+  id: number
+  name: string
+  amount: number
+  currency: string
+  type: string
+  card: string
+  every: number
+  unit: CycleUnit
+  /** The day of the month it renews on (months and years): a shorter month's last day when the month hasn't it. */
+  anchor_day?: number
+  next_date: string
+  /** The renewal after the next, as Paylist works it out. */
+  following?: string
+  /** A renewal adds an entry; off for one paid from a balance. */
+  in_ledger: boolean
+  note?: string
+  /** Cancelled on this day. */
+  ended_on?: string
+  created_at: string
+  updated_at: string
+  due: boolean
+  renewals: number
+  /** What its renewals came to, in the ledger's currency. */
+  paid: number
+  last_paid?: string
+  /** What it comes to a month in the ledger's currency (another at today's rate). */
+  monthly?: number
+}
+
+export type SubscriptionInput = Partial<Pick<Subscription, "name" | "amount" | "currency" | "type" | "card" | "every" | "unit" | "next_date" | "in_ledger" | "note">> & {
+  /** A new one's start, instead of next_date: it renews next a cycle on from it, the first such day from today. */
+  started_on?: string
+  /** Cancels it on this day; "" resumes it. */
+  ended_on?: string
+}
+
+/** A renewal: confirmed (with the entry it added, if any) or skipped. */
+export interface Renewal {
+  id: number
+  subscription_id: number
+  due_date: string
+  date?: string
+  amount?: number
+  orig_amount?: number
+  orig_currency?: string
+  entry_id?: number
+  skipped?: boolean
+  created_at: string
+}
+
+/** A renewal in a month: paid or skipped, or still to come (due, or upcoming). Amount is the ledger's; for one to come in another currency, at today's rate. */
+export interface MonthRenewal {
+  subscription_id: number
+  name: string
+  type: string
+  card: string
+  date: string
+  status: "paid" | "skipped" | "due" | "upcoming"
+  amount: number
+  orig_amount?: number
+  orig_currency?: string
+  in_ledger: boolean
+}
+
+export interface SubscriptionList {
+  currency: string
+  subscriptions: Subscription[]
+  running: number
+  due: number
+  monthly: number
+  yearly: number
+  unconverted?: string[]
+  /**
+   * With a month: its renewals, and what those confirmed came to in each of the twelve months up to it;
+   * and what of the ledger's spending in it the subscriptions' entries came to (renewals from a balance add none).
+   */
+  month?: { month: string; paid: number; to_come: number; renewals: MonthRenewal[]; months: MonthTotal[]; spending: number; from_subscriptions: number }
+  /** What the running ones are to renew for in each of the twelve months from this one, at what they cost now; which, the most first. */
+  ahead: { month: string; total: number; count: number; names: string[] }[]
+}
+
+/** Confirms a renewal (amount in the ledger's currency, with what it was in another). */
+export interface RenewInput {
+  date?: string
+  amount?: number
+  orig_amount?: number
+  orig_currency?: string
+  in_ledger?: boolean
+  type?: string
+  card?: string
+  next_date?: string
 }
 
 export interface AgentToken {
@@ -365,7 +470,7 @@ export const api = {
   /** Your reports of a ledger. */
   reports: (ledger: number) => request<Reports>("GET", "/api/reports", undefined, undefined, ledger),
   saveReports: (ledger: number, r: Reports) => request<Reports>("PUT", "/api/reports", r, undefined, ledger),
-  sendReport: (ledger: number, period: ReportPeriod, timezone: string, language: string) =>
+  sendReport: (ledger: number, period: ReportKind, timezone: string, language: string) =>
     request<{ report: Report; channels: Channel[] }>("POST", "/api/reports/send", { period, timezone, language }, undefined, ledger),
   tokens: () => request<AgentToken[]>("GET", "/api/me/tokens"),
   createToken: (name: string) => request<{ token: string; info: AgentToken; endpoint: string }>("POST", "/api/me/tokens", { name }),
@@ -394,9 +499,20 @@ export const api = {
   deleteEntries: (ids: number[]) => request<{ deleted: number }>("POST", "/api/entries/delete", { ids }),
   exportURL: (month: string) => "/api/export.csv" + q({ month, ledger: currentLedger || undefined }),
 
+  /** The ledger's subscriptions as they stand today; with a month, its renewals too. */
+  subscriptions: (month?: string) => request<SubscriptionList>("GET", "/api/subscriptions" + q({ month, today: today() })),
+  createSubscription: (s: SubscriptionInput) => request<Subscription>("POST", "/api/subscriptions", { ...s, today: today() }),
+  updateSubscription: (id: number, s: SubscriptionInput) => request<Subscription>("PUT", `/api/subscriptions/${id}`, { ...s, today: today() }),
+  deleteSubscription: (id: number) => request<{ ok: boolean }>("DELETE", `/api/subscriptions/${id}`),
+  /** A subscription's renewals, the latest first. */
+  renewals: (id: number) => request<Renewal[]>("GET", `/api/subscriptions/${id}/renewals`),
+  renew: (id: number, r: RenewInput) => request<{ renewal: Renewal; subscription: Subscription }>("POST", `/api/subscriptions/${id}/renew`, { ...r, today: today() }),
+  /** Takes back the latest renewal, deleting the entry it added; with renewal, only if that one is still the latest. */
+  undoRenewal: (id: number, renewal?: number) => request<{ renewal: Renewal; subscription: Subscription }>("POST", `/api/subscriptions/${id}/undo`, { renewal_id: renewal, today: today() }),
+
   ledgers: () => request<{ ledgers: Ledger[]; current: number }>("GET", "/api/ledgers"),
   createLedger: (name: string, currency: string) => request<Ledger>("POST", "/api/ledgers", { name, currency }),
-  updateLedger: (id: number, change: { name?: string; currency?: string }) => request<Ledger>("PUT", `/api/ledgers/${id}`, change),
+  updateLedger: (id: number, change: { name?: string; currency?: string; subscriptions_off?: boolean }) => request<Ledger>("PUT", `/api/ledgers/${id}`, change),
   deleteLedger: (id: number) => request<{ ok: boolean }>("DELETE", `/api/ledgers/${id}`),
   ledgerMembers: (id: number) => request<LedgerMember[]>("GET", `/api/ledgers/${id}/members`),
   addLedgerMember: (id: number, email: string, role: "editor" | "viewer") => request<LedgerMember>("POST", `/api/ledgers/${id}/members`, { email, role }),

@@ -123,12 +123,12 @@ func serve(args []string) error {
 		logger.Info("serving UI from disk", "dir", *staticDir)
 	}
 	if os.Getenv("PAYLIST_DEMO_SEED") == "1" && os.Getenv("PAYLIST_ADMIN_EMAIL") != "" {
-		n, err := seedDemo(context.Background(), st, os.Getenv("PAYLIST_ADMIN_EMAIL"))
+		n, subs, err := seedDemo(context.Background(), st, os.Getenv("PAYLIST_ADMIN_EMAIL"))
 		if err != nil {
 			return err
 		}
-		if n > 0 {
-			logger.Info("filled the demo table", "entries", n)
+		if n > 0 || subs > 0 {
+			logger.Info("filled the demo table", "entries", n, "subscriptions", subs)
 		}
 	}
 	if allowFake {

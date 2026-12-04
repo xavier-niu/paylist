@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils"
 import { lang, locale, t } from "@/lib/i18n"
 
 /** The date by days later (or, negative, earlier), YYYY-MM-DD. */
-function shiftDay(date: string, by: number): string {
+export function shiftDay(date: string, by: number): string {
   const d = new Date(date + "T00:00")
   d.setDate(d.getDate() + by)
   return today(d)
@@ -16,7 +16,7 @@ function shiftDay(date: string, by: number): string {
 
 /** The day of the week, 0 for the first in the calendar's row: Monday in Chinese, Sunday in English. */
 const weekStart = () => (lang() === "zh" ? 1 : 0)
-const column = (date: string) => (new Date(date + "T00:00").getDay() - weekStart() + 7) % 7
+export const column = (date: string) => (new Date(date + "T00:00").getDay() - weekStart() + 7) % 7
 
 /**
  * A date as one field: a button showing it, which opens a month's calendar to

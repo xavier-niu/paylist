@@ -22,6 +22,10 @@ const (
 	ReportDaily   = "daily"   // the day before, every day
 	ReportWeekly  = "weekly"  // the week before (Monday to Sunday), on Mondays
 	ReportMonthly = "monthly" // the month before, on the 1st
+	// ReportRenewals reminds of the subscriptions renewing soon, and those
+	// due to be confirmed, on the days there are some.
+	ReportRenewals = "renewals"
+	maxRenewalDays = 30
 
 	maxChannels    = 20
 	maxChannelName = 60
@@ -29,8 +33,11 @@ const (
 	maxHeaders     = 10
 )
 
-// ReportPeriods are the reports there are, in order.
+// ReportPeriods are the reports on spending there are, in order.
 var ReportPeriods = []string{ReportDaily, ReportWeekly, ReportMonthly}
+
+// ReportKinds are those, and the reminders of renewals: all that's sent.
+var ReportKinds = []string{ReportDaily, ReportWeekly, ReportMonthly, ReportRenewals}
 
 // ChannelKinds are the channels there are: a webhook given Paylist's JSON,
 // or what each chat or push service's incoming webhook takes.
@@ -283,6 +290,10 @@ type Reports struct {
 	Language string  `json:"language"` // en or zh; "" for the account's
 	AI       bool    `json:"ai"`       // the user's AI model adds a suggestion, when they have one
 	Channels []int64 `json:"channels"`
+	// Renewals sends a reminder of the subscriptions renewing in RenewalDays
+	// (0: on the day), with those still to confirm, on the days there are some.
+	Renewals    bool `json:"renewals"`
+	RenewalDays int  `json:"renewal_days"`
 	// AIReady says whether the user has an AI model to suggest (filled in by
 	// the server, not kept): without one, AI is off whatever it says.
 	AIReady bool `json:"ai_ready"`
@@ -297,6 +308,8 @@ func (r Reports) On(period string) bool {
 		return r.Weekly
 	case ReportMonthly:
 		return r.Monthly
+	case ReportRenewals:
+		return r.Renewals
 	}
 	return false
 }
@@ -329,6 +342,9 @@ func (r Reports) Clean() (Reports, error) {
 	if r.Language != "en" && r.Language != "zh" {
 		r.Language = ""
 	}
+	if r.RenewalDays < 0 || r.RenewalDays > maxRenewalDays {
+		return r, fmt.Errorf("a reminder comes up to %d days before a renewal", maxRenewalDays)
+	}
 	if r.Channels == nil {
 		r.Channels = []int64{}
 	}
@@ -339,9 +355,9 @@ func (r Reports) Clean() (Reports, error) {
 
 // GetReports is what a member gets of a ledger.
 func (s *Store) GetReports(ctx context.Context, ledgerID, userID int64) (Reports, error) {
-	r := Reports{Time: "09:00", AI: true, Channels: []int64{}}
-	err := s.db.QueryRowContext(ctx, `SELECT daily, weekly, monthly, time, tz, language, ai FROM ledger_reports WHERE ledger_id = ? AND user_id = ?`, ledgerID, userID).
-		Scan(&r.Daily, &r.Weekly, &r.Monthly, &r.Time, &r.TZ, &r.Language, &r.AI)
+	r := Reports{Time: "09:00", AI: true, Channels: []int64{}, RenewalDays: 3}
+	err := s.db.QueryRowContext(ctx, `SELECT daily, weekly, monthly, time, tz, language, ai, renewals, renewal_days FROM ledger_reports WHERE ledger_id = ? AND user_id = ?`, ledgerID, userID).
+		Scan(&r.Daily, &r.Weekly, &r.Monthly, &r.Time, &r.TZ, &r.Language, &r.AI, &r.Renewals, &r.RenewalDays)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, nil
 	}
@@ -382,10 +398,10 @@ func (s *Store) SaveReports(ctx context.Context, ledgerID, userID int64, r Repor
 		return r, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ledger_reports (ledger_id, user_id, daily, weekly, monthly, time, tz, language, ai) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO ledger_reports (ledger_id, user_id, daily, weekly, monthly, time, tz, language, ai, renewals, renewal_days) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (ledger_id, user_id) DO UPDATE SET daily = excluded.daily, weekly = excluded.weekly, monthly = excluded.monthly,
-			time = excluded.time, tz = excluded.tz, language = excluded.language, ai = excluded.ai`,
-		ledgerID, userID, r.Daily, r.Weekly, r.Monthly, r.Time, r.TZ, r.Language, r.AI); err != nil {
+			time = excluded.time, tz = excluded.tz, language = excluded.language, ai = excluded.ai, renewals = excluded.renewals, renewal_days = excluded.renewal_days`,
+		ledgerID, userID, r.Daily, r.Weekly, r.Monthly, r.Time, r.TZ, r.Language, r.AI, r.Renewals, r.RenewalDays); err != nil {
 		return r, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM ledger_report_channels WHERE ledger_id = ? AND user_id = ?`, ledgerID, userID); err != nil {
@@ -402,7 +418,7 @@ func (s *Store) SaveReports(ctx context.Context, ledgerID, userID int64, r Repor
 		}
 	}
 	for period, day := range sent {
-		if !slices.Contains(ReportPeriods, period) {
+		if !slices.Contains(ReportKinds, period) {
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE ledger_reports SET `+period+`_sent = ? WHERE ledger_id = ? AND user_id = ?`, day, ledgerID, userID); err != nil {
@@ -424,9 +440,10 @@ type ReportSchedule struct {
 // ReportSchedules lists what members get of their ledgers, where some report
 // is on and has a channel to go to.
 func (s *Store) ReportSchedules(ctx context.Context) ([]ReportSchedule, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT r.ledger_id, r.user_id, daily, weekly, monthly, time, tz, language, ai, daily_sent, weekly_sent, monthly_sent
+	rows, err := s.db.QueryContext(ctx, `SELECT r.ledger_id, r.user_id, daily, weekly, monthly, time, tz, language, ai, renewals, renewal_days,
+			daily_sent, weekly_sent, monthly_sent, renewals_sent
 		FROM ledger_reports r JOIN ledger_members m ON m.ledger_id = r.ledger_id AND m.user_id = r.user_id
-		WHERE (daily OR weekly OR monthly)
+		WHERE (daily OR weekly OR monthly OR renewals)
 			AND EXISTS (SELECT 1 FROM ledger_report_channels c WHERE c.ledger_id = r.ledger_id AND c.user_id = r.user_id)`)
 	if err != nil {
 		return nil, err
@@ -434,12 +451,12 @@ func (s *Store) ReportSchedules(ctx context.Context) ([]ReportSchedule, error) {
 	var out []ReportSchedule
 	for rows.Next() {
 		var rs ReportSchedule
-		var d, w, m string
-		if err := rows.Scan(&rs.LedgerID, &rs.UserID, &rs.Daily, &rs.Weekly, &rs.Monthly, &rs.Time, &rs.TZ, &rs.Language, &rs.AI, &d, &w, &m); err != nil {
+		var d, w, m, rn string
+		if err := rows.Scan(&rs.LedgerID, &rs.UserID, &rs.Daily, &rs.Weekly, &rs.Monthly, &rs.Time, &rs.TZ, &rs.Language, &rs.AI, &rs.Renewals, &rs.RenewalDays, &d, &w, &m, &rn); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		rs.Sent = map[string]string{ReportDaily: d, ReportWeekly: w, ReportMonthly: m}
+		rs.Sent = map[string]string{ReportDaily: d, ReportWeekly: w, ReportMonthly: m, ReportRenewals: rn}
 		out = append(out, rs)
 	}
 	rows.Close()
@@ -458,7 +475,7 @@ func (s *Store) ReportSchedules(ctx context.Context) ([]ReportSchedule, error) {
 // out on day, unless it already had: it says whether this call was the one
 // to mark it.
 func (s *Store) MarkReportSent(ctx context.Context, ledgerID, userID int64, period, day string) (bool, error) {
-	if !slices.Contains(ReportPeriods, period) {
+	if !slices.Contains(ReportKinds, period) {
 		return false, fmt.Errorf("no report %q", period)
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE ledger_reports SET `+period+`_sent = ? WHERE ledger_id = ? AND user_id = ? AND `+period+`_sent <> ?`,

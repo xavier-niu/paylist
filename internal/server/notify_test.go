@@ -632,3 +632,58 @@ func TestMCPNotifications(t *testing.T) {
 		t.Errorf("remove again: %q", msg)
 	}
 }
+
+// Reminders of renewals go on the days something renews in so many days, or
+// that day, with those still to confirm; not on the others, and not for
+// someone who turned subscriptions off.
+func TestRenewalReminders(t *testing.T) {
+	e := newEnv(t)
+	s := New(Options{Store: e.st})
+	u, _ := e.st.CreateUser(t.Context(), "remind@example.com", "", testPassword, false)
+	ls, _ := e.st.ListLedgers(t.Context(), u.ID)
+	lid := ls[0].ID
+	h := newHook(t)
+	ch, _ := e.st.AddChannel(t.Context(), u.ID, store.ChannelInput{Kind: str("slack"), URL: &h.URL})
+
+	day1 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	add := func(name, next string, inLedger bool, amount float64) {
+		if _, err := e.st.CreateSubscription(t.Context(), lid, store.SubscriptionInput{Name: &name, Amount: &amount, NextDate: &next, InLedger: &inLedger}, day1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("Netflix", "2026-12-03", true, 68)
+	add("iCloud", "2026-12-01", false, 21)
+	add("Gym", "2026-11-20", true, 200)
+	set := store.Reports{Renewals: true, RenewalDays: 2, Time: "09:00", TZ: "UTC", Language: "en", Channels: []int64{ch.ID}}
+	if _, err := s.saveReports(t.Context(), lid, u.ID, set, day1.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// Dec 1: Netflix in 2 days, iCloud today, Gym still to confirm.
+	s.sendDueReports(t.Context(), day1)
+	s.sendDueReports(t.Context(), day1.Add(time.Minute))
+	got := h.bodies()
+	if len(got) != 1 {
+		t.Fatalf("sent %d on Dec 1", len(got))
+	}
+	want := "🔔 Paylist Renewals · Personal\n\nRenewing in 2 days (Thu, Dec 3)\n  Netflix ¥68.00\n\nRenewing today\n  iCloud ¥21.00 · from a balance\n\nStill to confirm\n  Gym ¥200.00 · since Nov 20"
+	var body struct {
+		Text string `json:"text"`
+	}
+	json.Unmarshal([]byte(got[0]), &body)
+	if !strings.HasPrefix(body.Text, want) {
+		t.Errorf("reminder:\n%s\nwant:\n%s", body.Text, want)
+	}
+	// Dec 2: nothing renews on the 4th, nor on the 2nd: nothing sent, though some are still to confirm.
+	s.sendDueReports(t.Context(), day1.AddDate(0, 0, 1))
+	if n := len(h.bodies()); n != 1 {
+		t.Errorf("sent on a day nothing renews: %d", n)
+	}
+	// Dec 3: Netflix today; but the ledger has subscriptions off.
+	if err := e.st.SetLedgerSubscriptions(t.Context(), lid, true); err != nil {
+		t.Fatal(err)
+	}
+	s.sendDueReports(t.Context(), day1.AddDate(0, 0, 2))
+	if n := len(h.bodies()); n != 1 {
+		t.Errorf("sent with subscriptions off: %d", n)
+	}
+}

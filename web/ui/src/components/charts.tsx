@@ -433,6 +433,12 @@ export function CalendarHeat({
 }
 
 type Part = { name: string; color: string; total: number; count: number }
+/** A slice: a group, or (others set) the smaller groups taken together. */
+type Slice = Part & { others?: string[] }
+
+// A donut shows its largest groups and the rest as one, Others, until Show all.
+const TOP = 5
+const OTHERS = "\u0000others" // the Others slice's key: no group's name
 
 /** A group picked in a donut. */
 export interface DonutPick {
@@ -469,6 +475,9 @@ export function Donut({
   noun,
   picked = null,
   onPick,
+  counts = (n) => tn(n, "{n} entry", "{n} entries"),
+  detail,
+  stacked = false,
 }: {
   data: Part[]
   format: (v: number) => string
@@ -479,15 +488,41 @@ export function Donut({
   /** The selected group's key (its name, "" for none), or null. */
   picked?: string | null
   onPick?: (p: DonutPick | null) => void
+  /** What a group's count is of, in its tooltip: entries unless said otherwise. */
+  counts?: (n: number) => string
+  /** In its tooltip instead of the count: say, what a subscription is charged. */
+  detail?: (p: Part) => string
+  /** The legend under the ring, not beside it: for a narrow column, two donuts side by side. */
+  stacked?: boolean
 }) {
   const [hover, setHover] = useState<number | null>(null)
-  // Every group with spending gets its slice, however small.
-  const parts = data.filter((d) => d.total > 0)
-  const pickedIndex = picked === null ? -1 : parts.findIndex((d) => d.name === picked)
+  const [all, setAll] = useState(false)
+  // Every group with spending, largest first; past the first few (unless all
+  // are shown), the rest as one slice, Others. Only when that's two or more.
+  const every = data.filter((d) => d.total > 0).sort((a, b) => b.total - a.total)
+  const folds = every.length > TOP + 1
+  const parts: Slice[] =
+    folds && !all
+      ? [
+          ...every.slice(0, TOP),
+          {
+            name: OTHERS,
+            color: "gray",
+            total: Math.round(every.slice(TOP).reduce((s, d) => s + d.total, 0) * 100) / 100,
+            count: every.slice(TOP).reduce((s, d) => s + d.count, 0),
+            others: every.slice(TOP).map((d) => d.name),
+          },
+        ]
+      : every
+  // The picked group's slice: its own, or Others when it's folded in there.
+  let pickedIndex = picked === null ? -1 : parts.findIndex((d) => !d.others && d.name === picked)
+  if (picked !== null && pickedIndex < 0) pickedIndex = parts.findIndex((d) => (picked === OTHERS ? !!d.others : d.others?.includes(picked)))
   const focus = hover ?? (pickedIndex >= 0 ? pickedIndex : null)
-  const toggle = (d: Part) => {
+  const keyOf = (d: Slice) => (d.others ? OTHERS : d.name)
+  const toggle = (d: Slice) => {
     if (!onPick) return
-    if (d.name === picked) return onPick(null)
+    if (keyOf(d) === picked) return onPick(null)
+    if (d.others) return onPick({ key: OTHERS, label: t("Others"), names: d.others, color: "gray", total: d.total, count: d.count })
     onPick({ key: d.name, label: d.name || t("None"), names: [d.name], color: d.name ? d.color : "gray", total: d.total, count: d.count })
   }
   const sum = parts.reduce((s, d) => s + d.total, 0)
@@ -500,22 +535,29 @@ export function Donut({
     return { d, a0, a1: a }
   })
   const h = focus === null ? null : parts[focus]
-  const name = (d: Part) => d.name || t("None")
+  const name = (d: Slice) => (d.others ? t("Others") : d.name || t("None"))
+  const showAll = (on: boolean) => {
+    setAll(on)
+    setHover(null)
+    // Others is gone once they're all shown: let go of it if it was picked.
+    if (on && picked === OTHERS) onPick?.(null)
+  }
   const share = (v: number) => {
     const pct = (v / sum) * 100
     return pct < 0.05 ? "<0.1%" : `${pct.toFixed(pct < 10 ? 1 : 0)}%`
   }
 
   return (
-    <div className="grid items-center gap-x-7 gap-y-4 sm:grid-cols-[168px_minmax(0,1fr)]">
+    <div className={cn("grid min-w-0 items-center gap-x-7 gap-y-4", !stacked && "sm:grid-cols-[168px_minmax(0,1fr)]")}>
       <div className="relative mx-auto size-[168px]" onMouseLeave={() => setHover(null)}>
         <svg viewBox={`0 0 ${size} ${size}`} className="block size-full" role="img" aria-label={label}>
           {slices.map(({ d, a0, a1 }, i) => (
             <path
-              key={name(d)}
+              key={keyOf(d)}
               d={arcPath(c, c, r0, r1, a0, a1)}
               data-color={d.name ? d.color : "gray"}
               fill="var(--sw)"
+              fillOpacity={d.others ? 0.45 : 1}
               stroke="var(--sheet)"
               strokeWidth={slices.length > 1 ? 2 : 0}
               strokeLinejoin="round"
@@ -541,12 +583,13 @@ export function Donut({
           )}
         </div>
       </div>
-      <ul className="grid min-w-0 content-center" onMouseLeave={() => setHover(null)}>
+      <div className="grid min-w-0 content-center">
+      <ul className="grid min-w-0" onMouseLeave={() => setHover(null)}>
         {parts.map((d, i) => {
           const body = (
             <>
-              <span className="dot" />
-              <span className={cn("min-w-0 flex-1 truncate", !d.name && "text-ink-2")}>{name(d)}</span>
+              <span className={cn("dot", d.others && "opacity-45")} />
+              <span className={cn("min-w-0 flex-1 truncate", (!d.name || d.others) && "text-ink-2")}>{name(d)}</span>
               <span className="font-medium tabular-nums">{format(d.total)}</span>
               <span className="w-11 text-right text-[12.5px] text-ink-2 tabular-nums">{share(d.total)}</span>
             </>
@@ -555,9 +598,10 @@ export function Donut({
             "flex h-8 w-full items-center gap-2.5 rounded-[8px] px-2 text-left text-[13.5px]",
             i === pickedIndex ? "bg-fill" : hover === i && "bg-wash",
           )
-          const title = `${name(d)}: ${format(d.total)}, ${tn(d.count, "{n} entry", "{n} entries")}`
+          // Others: which groups it takes in.
+          const title = `${name(d)}: ${format(d.total)}, ${d.others ? d.others.map((n) => n || t("None")).join(", ") : detail ? detail(d) : counts(d.count)}`
           return (
-            <li key={name(d)} data-color={d.name ? d.color : "gray"} onMouseEnter={() => setHover(i)}>
+            <li key={keyOf(d)} data-color={d.name ? d.color : "gray"} onMouseEnter={() => setHover(i)}>
               {onPick ? (
                 <button type="button" title={title} className={row} aria-pressed={i === pickedIndex} onClick={() => toggle(d)}>
                   {body}
@@ -569,6 +613,12 @@ export function Donut({
           )
         })}
       </ul>
+      {folds && (
+        <button type="button" className="mt-1 h-7 w-fit rounded-[8px] px-2 text-left text-[12.5px] text-ink-2 hover:bg-wash hover:text-ink" aria-expanded={all} onClick={() => showAll(!all)}>
+          {all ? t("Show less") : t("Show all ({n})", { n: String(every.length) })}
+        </button>
+      )}
+      </div>
     </div>
   )
 }

@@ -95,6 +95,18 @@ func (s *Server) withLedger(write bool, next http.HandlerFunc) http.HandlerFunc 
 	})
 }
 
+// withSubscriptions is withLedger for a ledger's subscriptions: refused
+// while its owner has them turned off.
+func (s *Server) withSubscriptions(write bool, next http.HandlerFunc) http.HandlerFunc {
+	return s.withLedger(write, func(w http.ResponseWriter, r *http.Request) {
+		if currentLedger(r.Context()).SubscriptionsOff {
+			writeError(w, http.StatusConflict, "Subscriptions are turned off for this ledger.")
+			return
+		}
+		next(w, r)
+	})
+}
+
 func (s *Server) handleListLedgers(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r.Context())
 	cur, err := s.pickLedger(r.Context(), u, "")
@@ -159,8 +171,9 @@ func (s *Server) handleUpdateLedger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name     *string `json:"name"`
-		Currency *string `json:"currency"`
+		Name             *string `json:"name"`
+		Currency         *string `json:"currency"`
+		SubscriptionsOff *bool   `json:"subscriptions_off"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -168,6 +181,12 @@ func (s *Server) handleUpdateLedger(w http.ResponseWriter, r *http.Request) {
 	if err := s.opts.Store.UpdateLedger(r.Context(), l.ID, req.Name, req.Currency); err != nil {
 		writeError(w, http.StatusBadRequest, sentence(err))
 		return
+	}
+	if req.SubscriptionsOff != nil {
+		if err := s.opts.Store.SetLedgerSubscriptions(r.Context(), l.ID, *req.SubscriptionsOff); err != nil {
+			s.internalError(w, err)
+			return
+		}
 	}
 	l, err := s.opts.Store.GetLedger(r.Context(), currentUser(r.Context()).ID, l.ID)
 	if err != nil {

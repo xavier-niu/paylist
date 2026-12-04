@@ -16,6 +16,8 @@ interface Ask {
   title: string
   body?: ReactNode
   action: string
+  /** The button that backs out: "Cancel" unless said otherwise (say, when the action is itself a cancelling). */
+  dismiss?: string
   /** "danger" (the default) for deleting and the like; "default" for a plain yes. */
   tone?: "danger" | "default"
   run: () => void | Promise<void>
@@ -41,7 +43,7 @@ export function useConfirm(): [(a: Ask) => void, ReactNode] {
           {pending?.body && <AlertDialogDescription>{pending.body}</AlertDialogDescription>}
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+          <AlertDialogCancel>{pending?.dismiss ?? t("Cancel")}</AlertDialogCancel>
           <AlertDialogAction
             ref={actionRef}
             variant={pending?.tone === "default" ? "default" : "destructive"}

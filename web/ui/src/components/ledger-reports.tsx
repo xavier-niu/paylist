@@ -5,8 +5,9 @@ import { toast } from "sonner"
 import { ChannelDialog } from "@/components/channel-dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
-import { api, type Channel, type Ledger, type ReportPeriod, type Reports } from "@/lib/api"
-import { lang, t } from "@/lib/i18n"
+import { api, type Channel, type Ledger, type ReportKind, type ReportPeriod, type Reports } from "@/lib/api"
+import { lang, t, tn } from "@/lib/i18n"
+import { useApp } from "@/lib/state"
 import { cn } from "@/lib/utils"
 
 const PERIODS: ReportPeriod[] = ["daily", "weekly", "monthly"]
@@ -17,11 +18,26 @@ const when = (p: ReportPeriod) => ({ daily: t("Yesterday"), weekly: t("Last week
 
 const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 
-/** Your reports of a ledger: which, when, in which language, on which of your channels. */
+/**
+ * Your reports of a ledger: which, when, in which language, on which of your
+ * channels; and its subscriptions, on or off (its owner's to say), with your
+ * reminder of their renewals.
+ */
 export function LedgerReports({ ledger }: { ledger: Ledger }) {
   const [reports, setReports] = useState<Reports | null>(null)
   const [channels, setChannels] = useState<Channel[] | null>(null)
-  const [sending, setSending] = useState<ReportPeriod | null>(null)
+  const { reloadLedgers } = useApp()
+  const subsOn = !ledger.subscriptions_off
+  const owner = ledger.role === "owner"
+  const setSubs = async (on: boolean) => {
+    try {
+      await api.updateLedger(ledger.id, { subscriptions_off: !on })
+      await reloadLedgers()
+    } catch (e) {
+      toast.error((e as Error).message)
+    }
+  }
+  const [sending, setSending] = useState<ReportKind | null>(null)
   const [adding, setAdding] = useState(false)
 
   const load = () =>
@@ -41,7 +57,7 @@ export function LedgerReports({ ledger }: { ledger: Ledger }) {
     if (!reports) return
     const next = { ...reports, timezone: timeZone(), language, ...change }
     // Turning a report on with nowhere to send it: all your channels.
-    if ((change.daily || change.weekly || change.monthly) && next.channels.length === 0 && channels) next.channels = channels.map((c) => c.id)
+    if ((change.daily || change.weekly || change.monthly || change.renewals) && next.channels.length === 0 && channels) next.channels = channels.map((c) => c.id)
     setReports(next)
     try {
       setReports(await api.saveReports(ledger.id, next))
@@ -50,7 +66,7 @@ export function LedgerReports({ ledger }: { ledger: Ledger }) {
       void load()
     }
   }
-  const send = async (p: ReportPeriod) => {
+  const send = async (p: ReportKind) => {
     setSending(p)
     try {
       const res = await api.sendReport(ledger.id, p, timeZone(), language)
@@ -89,6 +105,44 @@ export function LedgerReports({ ledger }: { ledger: Ledger }) {
               </button>
             </li>
           ))}
+        </ul>
+      </div>
+
+      <div className="grid gap-1">
+        <span className="label">{t("Subscriptions")}</span>
+        <ul>
+          <li className={row}>
+            <Switch id="ledger-subscriptions" checked={subsOn} disabled={!owner} onCheckedChange={(on) => void setSubs(on)} />
+            <label htmlFor="ledger-subscriptions" className="grid min-w-0 flex-1">
+              <span className="text-[14px] font-medium">{t("Subscriptions")}</span>
+              <span className="text-[12.5px] text-muted-foreground">
+                {owner ? t("What this ledger pays for again and again. Turned off, its page and reminders go; what's kept stays.") : t("What this ledger pays for again and again: its owner turns them on or off.")}
+              </span>
+            </label>
+          </li>
+          {subsOn && (
+            // Your reminder of what's renewing: on the days some do, so many days ahead.
+            <li className={row}>
+              <Switch id="report-renewals" checked={!!reports?.renewals} disabled={!reports} onCheckedChange={(on) => void save({ renewals: on })} />
+              <label htmlFor="report-renewals" className="min-w-0 flex-1 text-[14px]">
+                {t("Send a notification for subscriptions renewing")}
+              </label>
+              <select
+                aria-label={t("When")}
+                className="field !h-8 !w-auto !py-0 text-[13px]"
+                value={reports?.renewal_days ?? 3}
+                disabled={!reports}
+                onChange={(e) => void save({ renewal_days: Number(e.target.value) })}
+              >
+                {[...new Set([0, 1, 2, 3, 7, reports?.renewal_days ?? 3])].sort((a, b) => a - b).map((d) => (
+                  <option key={d} value={d}>{d === 0 ? t("today") : tn(d, "in {n} day", "in {n} days")}</option>
+                ))}
+              </select>
+              <button type="button" className={iconBtn} disabled={none || sending !== null} aria-label={t("Send now")} title={t("Send now")} onClick={() => void send("renewals")}>
+                {sending === "renewals" ? <Spinner className="size-4" /> : <SendIcon className="size-4" />}
+              </button>
+            </li>
+          )}
         </ul>
       </div>
 

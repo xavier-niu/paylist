@@ -169,7 +169,7 @@ func (s *Server) saveReports(ctx context.Context, ledgerID, userID int64, r stor
 	var sent map[string]string
 	if day, ok := sendTimePassed(r, now); ok {
 		sent = map[string]string{}
-		for _, p := range store.ReportPeriods {
+		for _, p := range store.ReportKinds {
 			sent[p] = day
 		}
 	}
@@ -200,7 +200,7 @@ func dueReports(rs store.ReportSchedule, now time.Time) ([]string, string) {
 	}
 	local := now.In(rs.Location())
 	var due []string
-	for _, p := range store.ReportPeriods {
+	for _, p := range store.ReportKinds {
 		if !rs.On(p) || rs.Sent[p] == day {
 			continue
 		}
@@ -281,8 +281,20 @@ func (s *Server) ledgerReport(ctx context.Context, u *store.User, l *store.Ledge
 	if period == "" {
 		period = store.ReportDaily
 	}
-	rep, err := s.buildReport(ctx, u, l, period, reportLanguage(u, rs), rs.AI, now.In(rs.Location()))
+	rep, _, err := s.makeReport(ctx, u, l, period, reportLanguage(u, rs), rs, now.In(rs.Location()))
 	return rep, rs, err
+}
+
+// makeReport is a member's report of a ledger for period, as sent on the
+// day today is: on its spending, or a reminder of its renewals. worth says
+// whether it has anything to send unasked: a reminder has only on the days
+// something renews.
+func (s *Server) makeReport(ctx context.Context, u *store.User, l *store.Ledger, period, lang string, rs store.Reports, today time.Time) (*report, bool, error) {
+	if period == store.ReportRenewals {
+		return s.renewalReminder(ctx, l, lang, rs.RenewalDays, today)
+	}
+	rep, err := s.buildReport(ctx, u, l, period, lang, rs.AI, today)
+	return rep, err == nil, err
 }
 
 // RunReports sends reports as they come due, checking every minute, until
@@ -333,8 +345,11 @@ func (s *Server) sendReport(ctx context.Context, rs store.ReportSchedule, period
 	if err != nil {
 		return err
 	}
-	rep, err := s.buildReport(ctx, u, l, period, reportLanguage(u, rs.Reports), rs.AI, now.In(rs.Location()))
-	if err != nil {
+	if period == store.ReportRenewals && l.SubscriptionsOff {
+		return nil
+	}
+	rep, worth, err := s.makeReport(ctx, u, l, period, reportLanguage(u, rs.Reports), rs.Reports, now.In(rs.Location()))
+	if err != nil || !worth {
 		return err
 	}
 	var errs []error
@@ -387,8 +402,8 @@ func channelBody(kind string, rep *report) ([]byte, http.Header, error) {
 		// Paylist's JSON: the report, its text the whole message (title
 		// and all) as chat apps get it, for whatever passes it on.
 		event := "report"
-		if rep.Period == "test" {
-			event = "test"
+		if rep.Period == "test" || rep.Period == store.ReportRenewals {
+			event = rep.Period
 		}
 		whole := *rep
 		whole.Text = full

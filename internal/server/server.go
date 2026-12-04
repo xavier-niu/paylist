@@ -107,7 +107,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/ledgers/{lid}/members/{uid}", s.requireUser(s.handleSetLedgerMemberRole))
 	mux.HandleFunc("DELETE /api/ledgers/{lid}/members/{uid}", s.requireUser(s.handleRemoveLedgerMember))
 
-	// A ledger's entries, types and cards, statistics and refunds (the ledger is the request's; true: it changes it)
+	// A ledger's entries, types and cards, statistics, refunds and subscriptions (the ledger is the request's; true: it changes it)
 	mux.HandleFunc("GET /api/entries", s.withLedger(false, s.handleListEntries))
 	mux.HandleFunc("GET /api/entries/suggest", s.withLedger(false, s.handleSuggestEntries))
 	mux.HandleFunc("POST /api/entries", s.withLedger(true, s.handleCreateEntry))
@@ -125,6 +125,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/months", s.withLedger(false, s.handleMonths))
 	mux.HandleFunc("GET /api/refund/matches", s.withLedger(false, s.handleRefundMatches))
 	mux.HandleFunc("POST /api/refund", s.withLedger(true, s.handleRefund))
+	mux.HandleFunc("GET /api/subscriptions", s.withSubscriptions(false, s.handleListSubscriptions))
+	mux.HandleFunc("POST /api/subscriptions", s.withSubscriptions(true, s.handleCreateSubscription))
+	mux.HandleFunc("PUT /api/subscriptions/{id}", s.withSubscriptions(true, s.handleUpdateSubscription))
+	mux.HandleFunc("DELETE /api/subscriptions/{id}", s.withSubscriptions(true, s.handleDeleteSubscription))
+	mux.HandleFunc("GET /api/subscriptions/{id}/renewals", s.withSubscriptions(false, s.handleRenewals))
+	mux.HandleFunc("POST /api/subscriptions/{id}/renew", s.withSubscriptions(true, s.handleRenew))
+	mux.HandleFunc("POST /api/subscriptions/{id}/undo", s.withSubscriptions(true, s.handleUndoRenewal))
 	// A member's reports of the ledger; a viewer may have them too.
 	mux.HandleFunc("GET /api/reports", s.withLedger(false, s.handleGetReports))
 	mux.HandleFunc("PUT /api/reports", s.withLedger(false, s.handleSaveReports))

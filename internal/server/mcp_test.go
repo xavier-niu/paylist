@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -110,5 +111,159 @@ func TestMCPParity(t *testing.T) {
 	}
 	if _, msg := callTool[mcpManageLedgerOut](t, s, "manage_ledger", map[string]any{"action": "delete", "ledger": "Personal"}); msg == "" {
 		t.Error("the last ledger was deleted")
+	}
+}
+
+// Subscriptions over MCP: made, listed with their month, renewed (in
+// another currency, and from a balance), undone, cancelled, resumed and
+// deleted; and gone from the tools when the user turns them off.
+func TestMCPSubscriptions(t *testing.T) {
+	e := newEnv(t)
+	c := e.signIn(t, "subs@example.com")
+	tok := decodeJSON[struct {
+		Token string `json:"token"`
+	}](t, e.do(t, c, "POST", "/api/me/tokens", map[string]string{"name": "test"}))
+	connect := func() *mcp.ClientSession {
+		s, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "1"}, nil).Connect(t.Context(), &mcp.StreamableClientTransport{
+			Endpoint: e.srv.URL + "/mcp", HTTPClient: &http.Client{Transport: bearer(tok.Token)},
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		return s
+	}
+	s := connect()
+
+	made, msg := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{
+		"action": "create", "name": "Netflix", "amount": 68, "next_date": "2026-10-31", "type": "Entertainment", "card": "Visa",
+	})
+	if msg != "" || made.Subscription == nil || made.Subscription.Following != "2026-11-30" || !made.Subscription.Due {
+		t.Fatalf("create: %s %+v", msg, made)
+	}
+	nf := made.Subscription.ID
+	made, msg = callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{
+		"action": "create", "name": "Spotify", "amount": 10, "currency": "USD", "next_date": "2026-11-20", "unit": "month", "in_ledger": false,
+	})
+	if msg != "" || made.Subscription.Currency != "USD" || made.Subscription.InLedger {
+		t.Fatalf("create in USD: %s %+v", msg, made)
+	}
+	sp := made.Subscription.ID
+	// By the day it started: it renews next on that day, the first from today.
+	made, msg = callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "create", "name": "Domain", "amount": 80, "unit": "year", "started_on": "2020-03-15"})
+	want := time.Date(time.Now().Year(), 3, 15, 0, 0, 0, 0, time.Local)
+	if want.Format("2006-01-02") < time.Now().Format("2006-01-02") {
+		want = want.AddDate(1, 0, 0)
+	}
+	if msg != "" || made.Subscription == nil || made.Subscription.NextDate != want.Format("2006-01-02") {
+		t.Errorf("create by started_on: %s %+v", msg, made.Subscription)
+	} else if _, msg := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "delete", "id": made.Subscription.ID}); msg != "" {
+		t.Errorf("delete: %s", msg)
+	}
+
+	list, msg := callTool[mcpSubsOut](t, s, "list_subscriptions", map[string]any{"month": "2026-11"})
+	if msg != "" || len(list.Subscriptions) != 2 || list.Due != 2 || list.Running != 2 || list.Month == nil || list.Month.Month != "2026-11" {
+		t.Fatalf("list: %s %+v", msg, list)
+	}
+
+	// Netflix, paid on Nov 2 at its amount: an entry.
+	r, msg := callTool[renewed](t, s, "renew_subscription", map[string]any{"id": nf, "date": "2026-11-02"})
+	if msg != "" || r.Renewal.EntryID == nil || r.Subscription.NextDate != "2026-11-30" {
+		t.Fatalf("renew: %s %+v", msg, r)
+	}
+	entries, _ := callTool[mcpListOut](t, s, "list_entries", map[string]any{"month": "2026-11"})
+	if entries.Count != 1 || entries.Entries[0].Name != "Netflix" || entries.Entries[0].Card != "Visa" {
+		t.Errorf("its entry: %+v", entries)
+	}
+	// Spotify, from a balance, in USD on Nov 20 (1 USD = 6.6777 CNY): no entry, 66.78 kept.
+	r, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": sp})
+	if msg != "" || r.Renewal.EntryID != nil || *r.Renewal.Amount != 66.78 || *r.Renewal.OrigAmount != 10 || r.Subscription.NextDate != "2026-12-20" {
+		t.Fatalf("renew from a balance: %s %+v", msg, r.Renewal)
+	}
+	if entries, _ = callTool[mcpListOut](t, s, "list_entries", map[string]any{"month": "2026-11"}); entries.Count != 1 {
+		t.Errorf("an entry for one paid from a balance: %+v", entries)
+	}
+	// Its renewals, by id; and the month's.
+	list, _ = callTool[mcpSubsOut](t, s, "list_subscriptions", map[string]any{"id": sp, "month": "2026-11"})
+	if len(list.Renewals) != 1 || list.Month.Paid != 134.78 {
+		t.Errorf("renewals: %+v %+v", list.Renewals, list.Month)
+	}
+	// Of November's spending, all Netflix's entry: Spotify, from a balance, added none. And the year ahead.
+	if list.Month.Spending != 68 || list.Month.FromSubscriptions != 68 || len(list.Ahead) != 12 {
+		t.Errorf("spending %v, from subscriptions %v, %d months ahead", list.Month.Spending, list.Month.FromSubscriptions, len(list.Ahead))
+	}
+	// Netflix again on Nov 30, up to 72: the month's trend (at the prices they have now, as monthly is) and the change.
+	if r, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": nf, "amount": 72}); msg != "" || r.Subscription.Amount != 72 {
+		t.Fatalf("renew at a new price: %s %+v", msg, r)
+	}
+	list, _ = callTool[mcpSubsOut](t, s, "list_subscriptions", map[string]any{"month": "2026-11"})
+	if c := list.Month.Cost; len(c) != 12 || c[11].Month != "2026-11" || c[11].Running != 2 || c[11].Monthly != list.Monthly || c[11].Monthly < 72 || c[9].Running != 0 {
+		t.Errorf("cost: %+v", c)
+	}
+	if pc := list.Month.PriceChanges; len(pc) != 1 || pc[0].Name != "Netflix" || pc[0].Date != "2026-11-30" || pc[0].From != 68 || pc[0].To != 72 {
+		t.Errorf("price changes: %+v", pc)
+	}
+	if _, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": nf, "action": "undo"}); msg != "" {
+		t.Fatalf("undo the new price: %s", msg)
+	}
+
+	// Undone: the entry goes.
+	if r, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": nf, "action": "undo"}); msg != "" || r.Subscription.NextDate != "2026-10-31" {
+		t.Errorf("undo: %s %+v", msg, r)
+	}
+	if entries, _ = callTool[mcpListOut](t, s, "list_entries", map[string]any{"month": "2026-11"}); entries.Count != 0 {
+		t.Errorf("the undone renewal's entry: %+v", entries)
+	}
+	// Skipped, then cancelled, resumed and deleted.
+	if r, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": nf, "action": "skip"}); msg != "" || !r.Renewal.Skipped {
+		t.Errorf("skip: %s %+v", msg, r)
+	}
+	if m, msg := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "cancel", "id": nf, "date": "2026-11-15"}); msg != "" || m.Subscription.EndedOn != "2026-11-15" {
+		t.Errorf("cancel: %s %+v", msg, m)
+	}
+	if _, msg := callTool[renewed](t, s, "renew_subscription", map[string]any{"id": nf}); !strings.Contains(msg, "cancelled") {
+		t.Errorf("renewing one cancelled: %q", msg)
+	}
+	if m, msg := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "resume", "id": nf, "next_date": "2027-01-31"}); msg != "" || m.Subscription.EndedOn != "" || m.Subscription.NextDate != "2027-01-31" {
+		t.Errorf("resume: %s %+v", msg, m)
+	}
+	if m, msg := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "update", "id": nf, "every": 3}); msg != "" || m.Subscription.Every != 3 || m.Subscription.Following != "2027-04-30" {
+		t.Errorf("update: %s %+v", msg, m)
+	}
+	if m, msg := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "delete", "id": nf}); msg != "" || !m.Deleted {
+		t.Errorf("delete: %s %+v", msg, m)
+	}
+
+	// Reminders of renewals, set in the ledger's reports.
+	rep, msg := callTool[mcpReportsOut](t, s, "ledger_reports", map[string]any{"action": "set", "renewals": true, "renewal_days": 3})
+	if msg != "" || !rep.Reports.Renewals || rep.Reports.RenewalDays != 3 {
+		t.Errorf("reminders: %s %+v", msg, rep.Reports)
+	}
+	if rep, msg = callTool[mcpReportsOut](t, s, "ledger_reports", map[string]any{"action": "preview", "period": "renewals", "language": "en"}); msg != "" || rep.Report == nil || !strings.Contains(rep.Report.Title, "Renewals") {
+		t.Errorf("preview: %s %+v", msg, rep.Report)
+	}
+
+	// Turned off for the ledger, by its owner: the tools stay, but refuse it; its subscriptions are kept.
+	if l, msg := callTool[mcpManageLedgerOut](t, s, "manage_ledger", map[string]any{"action": "subscriptions", "subscriptions": "off"}); msg != "" || l.Ledger == nil || !l.Ledger.SubscriptionsOff {
+		t.Fatalf("turn off: %s %+v", msg, l.Ledger)
+	}
+	if tools, err := connect().ListTools(t.Context(), nil); err != nil || len(tools.Tools) != 21 {
+		t.Errorf("tools with subscriptions off: %d %v", len(tools.Tools), err)
+	}
+	if _, msg := callTool[mcpSubsOut](t, s, "list_subscriptions", map[string]any{}); !strings.Contains(msg, "turned off") {
+		t.Errorf("list with subscriptions off: %q", msg)
+	}
+	if code := status(t, e.do(t, c, "GET", "/api/subscriptions", nil)); code != http.StatusConflict {
+		t.Errorf("the app's list with subscriptions off: %d", code)
+	}
+	if _, msg := callTool[mcpManageLedgerOut](t, s, "manage_ledger", map[string]any{"action": "subscriptions", "subscriptions": "maybe"}); msg == "" {
+		t.Error("subscriptions maybe: no error")
+	}
+	// And on again: what it had is still there.
+	if _, msg := callTool[mcpManageLedgerOut](t, s, "manage_ledger", map[string]any{"action": "subscriptions", "subscriptions": "on"}); msg != "" {
+		t.Fatalf("turn on: %s", msg)
+	}
+	if out, msg := callTool[mcpSubsOut](t, s, "list_subscriptions", map[string]any{}); msg != "" || len(out.Subscriptions) == 0 {
+		t.Errorf("list after turning on: %s %d", msg, len(out.Subscriptions))
 	}
 }

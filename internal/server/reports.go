@@ -32,7 +32,7 @@ const (
 
 // report is one report on one ledger.
 type report struct {
-	Period string `json:"period"` // daily, weekly, monthly; test for a test message
+	Period string `json:"period"` // daily, weekly, monthly; renewals for a reminder; test for a test message
 	Ledger string `json:"ledger,omitempty"`
 	From   string `json:"from,omitempty"`
 	To     string `json:"to,omitempty"`
@@ -41,6 +41,8 @@ type report struct {
 	// Suggestion is the user's AI model's suggestion ("" without one).
 	Suggestion string        `json:"suggestion,omitempty"`
 	Figures    *reportLedger `json:"figures,omitempty"`
+	// Renewals: a reminder's subscriptions.
+	Renewals *renewalFigures `json:"renewals,omitempty"`
 }
 
 type reportLedger struct {
@@ -227,7 +229,7 @@ func day(t time.Time) string { return t.Format("2006-01-02") }
 // the report ends with a link to ask the agent more.
 func (s *Server) buildReport(ctx context.Context, u *store.User, l *store.Ledger, period, lang string, ai bool, today time.Time) (*report, error) {
 	if period != store.ReportDaily && period != store.ReportWeekly && period != store.ReportMonthly {
-		return nil, fmt.Errorf("the report is daily, weekly or monthly, not %q", period)
+		return nil, fmt.Errorf("the report is daily, weekly, monthly or renewals, not %q", period)
 	}
 	from, to := reportRange(period, today)
 	figures, err := s.reportLedger(ctx, l, period, from, to, today)

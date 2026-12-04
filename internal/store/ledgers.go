@@ -43,6 +43,10 @@ type Ledger struct {
 	Owner     string `json:"owner"`   // the owner's name, or email
 	Members   int    `json:"members"` // how many people have it, the owner included
 	CreatedAt string `json:"created_at"`
+	// SubscriptionsOff turns subscriptions off for the ledger, for everyone
+	// who has it (its owner's to set): the page, the reminders and the tools
+	// for them refuse it; what was kept stays, for when they're turned on again.
+	SubscriptionsOff bool `json:"subscriptions_off"`
 }
 
 // CanWrite says whether the member may change the ledger's entries, types and cards.
@@ -105,12 +109,12 @@ func (s *Store) CreateLedger(ctx context.Context, ownerID int64, name, currency 
 }
 
 const ledgerSelect = `SELECT l.id, l.name, l.currency, m.role, COALESCE(NULLIF(o.name, ''), o.email),
-		(SELECT COUNT(*) FROM ledger_members x WHERE x.ledger_id = l.id), l.created_at
+		(SELECT COUNT(*) FROM ledger_members x WHERE x.ledger_id = l.id), l.created_at, l.subscriptions_off
 	FROM ledgers l JOIN ledger_members m ON m.ledger_id = l.id JOIN users o ON o.id = l.owner_id`
 
 func scanLedger(row interface{ Scan(...any) error }) (*Ledger, error) {
 	var l Ledger
-	if err := row.Scan(&l.ID, &l.Name, &l.Currency, &l.Role, &l.Owner, &l.Members, &l.CreatedAt); err != nil {
+	if err := row.Scan(&l.ID, &l.Name, &l.Currency, &l.Role, &l.Owner, &l.Members, &l.CreatedAt, &l.SubscriptionsOff); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotMember
 		}
@@ -163,6 +167,13 @@ func (s *Store) UpdateLedger(ctx context.Context, ledgerID int64, name, currency
 		}
 	}
 	return nil
+}
+
+// SetLedgerSubscriptions turns subscriptions off for a ledger, or back on
+// (the owner's to do). Its subscriptions and their renewals are kept.
+func (s *Store) SetLedgerSubscriptions(ctx context.Context, ledgerID int64, off bool) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE ledgers SET subscriptions_off = ?, updated_at = ? WHERE id = ?`, off, now(), ledgerID)
+	return err
 }
 
 // DeleteLedger deletes a ledger with its entries, types and cards (the

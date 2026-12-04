@@ -27,7 +27,7 @@ Paylist opens on the month at a glance.
 - **This month's spending** against the same days of last month, and against the usual: the median of the six months before, up to the same day, so one big month doesn't lift it.
 - **Cumulative spending** through the month, drawn over last month's, so you see whether you're ahead or behind.
 - **Day by day**: a calendar shaded green by how much went out each day, and red where more came back.
-- **By type** and **by card**: two donuts, with the share of each.
+- **By type** and **by card**: two donuts, with the share of each; past the five largest, the rest as one, *Others*, until *Show all*.
 - **Against the usual**: each type this month against its usual month, the furthest above first, with its last twelve months as a sparkline: where the spending grew, so where to look to spend less next month.
 - **Monthly spending** for the last twelve months, with the average, highest and lowest month, and each month's change on the one before.
 - **The year** against the same days of last year, its months beside last year's, and by type.
@@ -44,6 +44,21 @@ One month as a table, edited in place, like a spreadsheet.
 - Click any cell to change it; Enter or Esc saves. Types and cards are colored options, found by name or pinyin; a new name is created once you confirm it.
 - **Filter** by name, type, amount, date or card, each a chip you can change, and **Sort** by date, amount or name, setting the one you like as the default. Search, select rows to delete several at once, and export the month as CSV.
 - The header keeps the month to date and the change from last month in view; the sidebar keeps this month's spending by type and your recent months a click away.
+
+## Subscriptions
+
+What you pay for again and again: streaming, cloud storage, the gym, a domain.
+
+- Each renews every so many days, weeks, months or years. A monthly one renews on the same day each month, and in a shorter month on its last day: one on the 31st renews on Feb 28, then Mar 31.
+- Add one by the day it started, and Paylist estimates when it renews next from it and how often it renews; or give that date exactly.
+- **Nothing is recorded by itself.** When a renewal's day comes, it waits to be confirmed, filled in with the day it was due and its amount: change them to what was actually charged (a day late, a new price), cancel the subscription there if you've stopped it, or undo the renewal after. The amount paid becomes what it costs from then on, and the next renewal date can be changed too.
+- **Paid early?** Within the week before a renewal, confirm it from the list, the timeline or the calendar: the next one still counts from the day it was due (due Nov 20, paid Nov 18: next Dec 20).
+- **Paid from a balance?** Switch off *Into the ledger* for a subscription paid from an app store's or a wallet's balance: its top-up is in the ledger already, so a renewal adds no entry, but is still counted on the subscription.
+- In another currency, a renewal is converted at its day's rate, as an entry is.
+- **Part of it paid back?** A renewal's entry is an ordinary entry named after the subscription: when an employer (say) pays some of it back, press R, type the subscription's name and what came back, and pick that entry: the refund comes off it.
+- The page lists those waiting to be confirmed, then the others by when they renew next; or their renewals, those paid and those to come, along a timeline of days around today, or as a calendar of each month up to a year ahead; with what they come to a month and a year; what each one is charged and comes to a month, and its share, by subscription or by type; and what the renewals cost in each of the last 12 months. A card floating over the top of the other pages shows those waiting to be confirmed (fold it to see under it).
+- **Reminders**: in **Ledger settings → Subscriptions**, turn on *Send a notification for subscriptions renewing* to be sent, through your channels, what renews in 3 days (or on the day, or 1, 2 or 7 days ahead), and what's still to confirm.
+- Don't need it? A ledger's owner turns subscriptions off in **Ledger settings → Subscriptions**, for everyone who has that ledger: its page and reminders go away and the agent tools refuse it, and what it had is kept for when they're turned on again.
 
 ## Agent
 
@@ -74,7 +89,7 @@ claude mcp add --transport http paylist https://pay.example.com/mcp \
 | Tool | Does |
 |---|---|
 | `list_ledgers` | The user's ledgers, their own and those shared with them, with their role in each. Every other tool takes an optional `ledger` (a name or an id); without it, the ledger last open in Paylist |
-| `manage_ledger` | Make a ledger; as its owner, rename it, change its currency or delete it; or leave one shared with you |
+| `manage_ledger` | Make a ledger; as its owner, rename it, change its currency, turn its subscriptions on or off, or delete it; or leave one shared with you |
 | `ledger_people` | Who has a ledger, and their roles; its owner invites people by their account's email, changes roles and removes them |
 | `get_profile` | A ledger's name and currency, the user's name, role and language, and today's date |
 | `list_entries` | Entries of a month or a date range, optionally of one type or card, or with names containing some text; with their count and total, and what was paid in another currency |
@@ -90,9 +105,12 @@ claude mcp add --transport http paylist https://pay.example.com/mcp \
 | `list_months` | Every month with entries, with its total and count |
 | `get_exchange_rate` | What one currency is worth in another on a day |
 | `channels` | Where the user is sent messages: list, add, change, remove or test a webhook (with headers of their own), Slack, Discord, Feishu, DingTalk, WeCom, Bark or ntfy channel |
-| `ledger_reports` | The reports the user gets of a ledger, brief notes on how a day, week or month compares with the usual: turn them on or off, set their time, time zone, language, channels and whether AI adds a suggestion, or preview or send one now |
+| `ledger_reports` | The reports the user gets of a ledger, brief notes on how a day, week or month compares with the usual, and reminders of renewals: turn them on or off, set their time, time zone, language, channels, whether AI adds a suggestion and how many days before a renewal its reminder comes, or preview or send one now |
+| `list_subscriptions` | The ledger's subscriptions, those due to be confirmed first, with when each renews next and what it comes to a month; their totals a month and a year, and what they're to renew for in each of the twelve months ahead; with a month, its renewals, paid and to come, what of its spending they were, and the year up to it: what the renewals came to and what the running ones came to a month in each month, and the prices that changed; with an id, that subscription's renewals |
+| `manage_subscription` | Add, change, cancel, resume or delete a subscription: its name, amount and currency, how often it renews, when it started or when it renews next, its type and card, and whether its renewals go into the ledger |
+| `renew_subscription` | Confirm a subscription's renewal as paid (when and how much, in any currency; an entry unless paid from a balance), skip it, or undo the latest |
 
-Everything you can do with your ledgers in Paylist, an agent can do through these tools. Account settings, passwords, model keys, tokens and the server's accounts stay in the app.
+Everything you can do with your ledgers in Paylist, an agent can do through these tools; the subscription tools refuse a ledger whose owner has turned subscriptions off. Account settings, passwords, model keys, tokens and the server's accounts stay in the app.
 
 A token reaches only its owner's ledgers, those shared with them included, with the same role they have in the app, and can be revoked at any time.
 
@@ -118,6 +136,7 @@ By type, month so far
 
 - **Channels**, in **Settings → Channels**, are where it goes: a webhook (sent Paylist's JSON, with headers of your own such as `Authorization`, kept encrypted and never shown again), Slack, Discord, Feishu, DingTalk, WeCom, Bark or ntfy. **Test** sends one a short message; one that fails says why.
 - **Reports**, in each ledger's **Ledger settings**, are yours to choose, on a shared ledger too: **daily** (yesterday against a usual day, and the month so far), **weekly** on Mondays (last week against the eight before) and **monthly** on the 1st (last month against the usual month), at the time and in the language you pick, to the channels you pick. **Send now** sends one at once.
+- **Renewals** reminds you of subscriptions renewing in 3 days (or on the day, or 1, 2 or 7 days ahead), with those still waiting to be confirmed; it's set in Ledger settings → Subscriptions.
 - **AI suggestion**: with an AI model chosen in Settings and the switch on, it ends the note with a short paragraph on what was unusual, such as what is behind the types that rose or fell (one large purchase, many small ones, something new), and a suggestion or two for the next day, week or month to keep spending below its usual, or at least at it. A daily or weekly one also looks at where the month is heading: when a few heavy days or weeks are pushing it over its usual, it says how to pace the rest of it. A monthly one also sets the month in its year, against last year's same months. Before writing, it can look into the ledger (its entries and months before) through the MCP tools that only read it. The report then ends with a link to the agent page, to ask more: the address set by `PAYLIST_PUBLIC_URL`, or else the one Paylist was last opened at.
 
 ## Ledgers, shared
@@ -203,4 +222,4 @@ web/ui/             the web app: React, TypeScript, Tailwind CSS and shadcn/ui, 
 web/embed.go        embeds web/dist into the binary
 ```
 
-The agent's model runs on the server, with the key stored there: each turn opens an MCP client session to an in-memory MCP server for the signed-in user, lists its tools, and loops (model → tool calls → results) until the model answers, streaming text and tool activity to the browser as newline-delimited JSON. With Claude it runs at medium effort with prompt caching, uses the server-side refusal fallback where the model supports it, and replays Claude's earlier replies exactly as written.
+The agent's model runs on the server, with the key stored there: each turn opens an MCP client session to an in-memory MCP server for the signed-in user, lists its tools, and loops (model → tool calls → results) until the model answers, streaming text and tool activity to the browser as newline-delimited JSON. With Claude it runs at medium effort with prompt caching, and preserves earlier assistant turns as written.
