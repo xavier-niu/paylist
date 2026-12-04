@@ -10,6 +10,7 @@ import { api, type Ledger, type LedgerMember } from "@/lib/api"
 import { CURRENCIES } from "@/lib/currencies"
 import { t } from "@/lib/i18n"
 import { useApp } from "@/lib/state"
+import { useLast } from "@/lib/use-last"
 
 const roleNames = () => ({ owner: t("Owner"), editor: t("Editor"), viewer: t("Viewer") })
 
@@ -63,13 +64,15 @@ function Field({ label, htmlFor, children }: { label: string; htmlFor?: string; 
 /** A ledger's settings, in a window: its name and currency, the people who have it, your reports of it, and its types and cards. */
 export function LedgerSettingsDialog({ id, onClose }: { id: number | null; onClose: () => void }) {
   const { ledgers } = useApp()
-  const ledger = ledgers.find((l) => l.id === id)
+  const found = ledgers.find((l) => l.id === id)
   // Gone (deleted, or left) while open.
   useEffect(() => {
-    if (id !== null && !ledger) onClose()
-  }, [id, ledger, onClose])
+    if (id !== null && !found) onClose()
+  }, [id, found, onClose])
+  // While it closes, still the ledger it showed.
+  const ledger = useLast(found)
   return (
-    <Dialog open={!!ledger} onOpenChange={(o) => !o && onClose()}>
+    <Dialog open={!!found} onOpenChange={(o) => !o && onClose()}>
       <DialogContent data-sheet className="flex max-h-[85vh] flex-col gap-0 overflow-hidden rounded-[20px] border border-rule-2 bg-sheet p-0 shadow-[0_16px_48px_rgb(0_0_0/.3)] ring-0 sm:max-w-[680px]">
         {ledger && <LedgerSettings key={ledger.id} ledger={ledger} />}
       </DialogContent>

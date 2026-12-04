@@ -14,6 +14,7 @@ import { api, currencySymbol, dateLabel, money, today, type CycleUnit, type FxRa
 import { CURRENCIES } from "@/lib/currencies"
 import { t, tn } from "@/lib/i18n"
 import { useApp } from "@/lib/state"
+import { useLast } from "@/lib/use-last"
 import { cycleLabel, nextRenewal, opensToRenew, renewsNextFrom, shortMonthNote } from "@/lib/subscriptions"
 import { cn } from "@/lib/utils"
 
@@ -165,8 +166,10 @@ export type SubscriptionView = "renew" | "edit"
  * opens to be confirmed, any other to be edited (unless view says). One
  * cancelled, or for those who can only view, is only edited (or viewed).
  */
-export function SubscriptionPopup({ sub, view, onClose, onDone }: { sub: Subscription | null; view?: SubscriptionView; onClose: () => void; onDone: () => void }) {
+export function SubscriptionPopup({ sub: opened, view, onClose, onDone }: { sub: Subscription | null; view?: SubscriptionView; onClose: () => void; onDone: () => void }) {
   const { canWrite } = useApp()
+  // While it closes, still the subscription it showed.
+  const sub = useLast(opened)
   const [shown, setShown] = useState<SubscriptionView>("edit")
   // Which way the side shown came in: from the right going to Edit, from the left back to Renew.
   const [from, setFrom] = useState<"left" | "right" | null>(null)
@@ -198,7 +201,7 @@ export function SubscriptionPopup({ sub, view, onClose, onDone }: { sub: Subscri
 
   const renew = !!sub && shown === "renew" && renewable
   return (
-    <Dialog open={!!sub} onOpenChange={(o) => !o && onClose()}>
+    <Dialog open={!!opened} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className={sheet}>
         {/* Which one, and when it renews; under it, the switch: these stay as the side below changes. */}
         {renewable && sub && (

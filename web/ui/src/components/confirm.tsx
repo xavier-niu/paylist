@@ -11,6 +11,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { t } from "@/lib/i18n"
+import { useLast } from "@/lib/use-last"
 
 interface Ask {
   title: string
@@ -27,10 +28,12 @@ interface Ask {
 
 /** A confirmation dialog: call ask({...}) and render the returned element. */
 export function useConfirm(): [(a: Ask) => void, ReactNode] {
-  const [pending, setPending] = useState<Ask | null>(null)
+  const [asked, setPending] = useState<Ask | null>(null)
+  // While it closes, still the question it asked.
+  const pending = useLast(asked)
   const actionRef = useRef<HTMLButtonElement>(null)
   const el = (
-    <AlertDialog open={!!pending} onOpenChange={(o) => !o && setPending(null)}>
+    <AlertDialog open={!!asked} onOpenChange={(o) => !o && setPending(null)}>
       <AlertDialogContent
         onOpenAutoFocus={(e) => {
           // A plain yes (creating something) is the likely answer, so Enter gives it; for deleting, focus stays on Cancel.
