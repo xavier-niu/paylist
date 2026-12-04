@@ -4,7 +4,7 @@ import { createPortal } from "react-dom"
 import { dateLabel, money, type MonthRenewal, type Subscription } from "@/lib/api"
 import { t } from "@/lib/i18n"
 import { useApp } from "@/lib/state"
-import { cycleLabel, nameColor, opensToRenew, renewalStatus } from "@/lib/subscriptions"
+import { cycleLabel, daysUntil, nameColor, opensToRenew, renewalStatus, whenLabel } from "@/lib/subscriptions"
 import { cn } from "@/lib/utils"
 
 // The card that shows over a renewal (a timeline's tile, a calendar's
@@ -65,7 +65,11 @@ function RenewalCard({ hover: { r, rect }, sub }: { hover: Hover; sub?: Subscrip
       </div>
       <dl className="mt-1.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-[12.5px]">
         <dt className="text-ink-2">{r.status === "paid" ? t("Paid on") : t("Renews")}</dt>
-        <dd className="truncate tabular-nums">{dateLabel(r.date, { weekday: "short", month: "short", day: "numeric", year: "numeric" })}</dd>
+        <dd className="truncate tabular-nums">
+          {dateLabel(r.date, { weekday: "short", month: "short", day: "numeric", year: "numeric" })}
+          {/* And how soon, for one to come: "In 5 days" */}
+          {(r.status === "upcoming" || r.status === "due") && daysUntil(r.date) >= 0 && <span className="text-ink-2"> · {whenLabel(r.date)}</span>}
+        </dd>
         {sub && (
           <>
             <dt className="text-ink-2">{t("Renews every")}</dt>

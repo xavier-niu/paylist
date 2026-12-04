@@ -7,7 +7,7 @@ import { api, dateLabel, money, monthLabel, shiftMonth, thisMonth, today, type M
 import { t } from "@/lib/i18n"
 import { useApp } from "@/lib/state"
 import { cn } from "@/lib/utils"
-import { nameColor, renewalStatus } from "@/lib/subscriptions"
+import { nameColor, renewalStatus, soonLabel, whenLabel } from "@/lib/subscriptions"
 import { useRenewalHover } from "@/components/renewal-hover"
 
 // The subscriptions' renewals along a line of days, today in the middle:
@@ -24,18 +24,22 @@ const POLE = 6 // the flag starts this far left of its stem
 const MAX_FLAG = 128 // longer names are cut short
 const RISE = 18 // from the line to the lowest flags
 
-// How wide a name's flag is: its padding, dot and name, as drawn (12px, medium).
+// How wide a name's flag is: its padding, dot and name, as drawn (12px,
+// medium), and after the name how soon it renews, for one to come.
 const flagWidth = (() => {
   let ctx: CanvasRenderingContext2D | null = null
-  return (name: string) => {
+  return (name: string, soon: string) => {
     if (!ctx) {
       ctx = document.createElement("canvas").getContext("2d")
       if (ctx) ctx.font = `500 12px ${getComputedStyle(document.body).fontFamily}`
     }
-    const text = ctx ? ctx.measureText(name).width : name.length * 7
-    return Math.min(MAX_FLAG, Math.ceil(text) + 8 + 6 + 5 + 9)
+    const measure = (s: string) => (ctx ? ctx.measureText(s).width : s.length * 7)
+    return Math.min(MAX_FLAG, Math.ceil(measure(name)) + 8 + 6 + 5 + 9) + (soon ? Math.ceil(measure(soon)) + 5 : 0)
   }
 })()
+
+/** How soon one still to come renews, on its flag: waiting to be confirmed, or ahead. */
+const soonOf = (r: MonthRenewal) => (r.status === "upcoming" || r.status === "due" ? soonLabel(r.date) : "")
 const BELOW = 46 // under the line: ticks, months, Today
 const BEFORE = 2 // months shown before this one
 const AFTER = 3 // and after
@@ -71,7 +75,7 @@ export function RenewalTimeline({ subs, onOpen }: { subs: Subscription[]; onOpen
       .sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name))
       .map((r) => {
         const x = daysBetween(start, r.date) * DAY + DAY / 2
-        const w = flagWidth(r.name)
+        const w = flagWidth(r.name, soonOf(r))
         let row = ends.findIndex((e) => e + GAP <= x - POLE)
         if (row < 0) row = ends.length
         ends[row] = x - POLE + w
@@ -195,7 +199,7 @@ export function RenewalTimeline({ subs, onOpen }: { subs: Subscription[]; onOpen
                   type="button"
                   onClick={() => open(r)}
                   {...bind(r)}
-                  aria-label={`${r.name}, ${dateLabel(r.date)}, ${renewalStatus(r)}`}
+                  aria-label={`${r.name}, ${dateLabel(r.date)}${soonOf(r) ? `, ${whenLabel(r.date)}` : ""}, ${renewalStatus(r)}`}
                   data-color={nameColor(r.name)}
                   className={cn(
                     "tint absolute flex items-center gap-[5px] rounded-[7px] pr-[9px] pl-2 text-left text-[12px] leading-none font-medium whitespace-nowrap hover:z-10",
@@ -208,6 +212,8 @@ export function RenewalTimeline({ subs, onOpen }: { subs: Subscription[]; onOpen
                 >
                   {r.status === "paid" ? <CheckIcon className="size-3 shrink-0 text-(--sw)" /> : <span className="dot !size-1.5" />}
                   <span className="min-w-0 truncate">{r.name}</span>
+                  {/* How soon: "5d", "Today" */}
+                  {soonOf(r) && <span className="shrink-0 font-normal tabular-nums opacity-70">{soonOf(r)}</span>}
                 </button>
               )
             })}

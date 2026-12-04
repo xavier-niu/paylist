@@ -550,6 +550,7 @@ export const ZH: Record<string, string> = {
   "List": "列表",
   "Calendar": "日历",
   "Timeline": "时间线",
+  "{n}d": "{n}天",
   "Deleted {n} entry.": "已删除 {n} 条记录。",
   "Deleted {n} entries.": "已删除 {n} 条记录。",
   "Refunded, and took back the renewal: it's to be confirmed again.": "已退款，并撤销了续订：需要重新确认。",

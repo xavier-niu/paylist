@@ -58,6 +58,13 @@ export function daysUntil(date: string): number {
   return Math.round((parse(date).getTime() - parse(today()).getTime()) / 86400000)
 }
 
+/** How soon a renewal still to come is, short, for where room is tight: "Today", "5d"; nothing for one already past. */
+export function soonLabel(date: string): string {
+  const n = daysUntil(date)
+  if (n < 0) return ""
+  return n === 0 ? t("Today") : t("{n}d", { n })
+}
+
 /** When, from today: "Today", "Tomorrow", "In 5 days", "3 days ago". */
 export function whenLabel(date: string): string {
   const n = daysUntil(date)
