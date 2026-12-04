@@ -153,7 +153,7 @@ export function SubscriptionDialog({
   const [every, setEvery] = useState("1")
   const [unit, setUnit] = useState<CycleUnit>("month")
   const [next, setNext] = useState("")
-  // A new one: the day it started, from which when it renews next is worked out.
+  // The day it started, kept; a new one's next renewal is worked out from it (unless given exactly).
   const [started, setStarted] = useState("")
   // When it renews next: worked out (a new one's from when it started, an
   // existing one's as Paylist keeps it), or a date given exactly.
@@ -177,7 +177,7 @@ export function SubscriptionDialog({
     setEvery(String(sub?.every ?? 1))
     setUnit(sub?.unit ?? "month")
     setNext(sub?.next_date ?? "")
-    setStarted(today())
+    setStarted(sub ? (sub.started_on ?? "") : today())
     setExact(false)
     setType(sub?.type ?? "")
     setCard(sub?.card ?? "")
@@ -205,7 +205,7 @@ export function SubscriptionDialog({
   const renewsNext = sub || exact ? next : started && everyOk ? renewsNextFrom(started, everyN, unit) : ""
   const ready = name.trim() !== "" && Number.isFinite(n) && n >= 0 && Number.isInteger(everyN) && everyN >= 1 && everyN <= 366 && renewsNext !== ""
   const ended = !!sub?.ended_on
-  const fields = () => ({ name: name.trim(), amount: n, currency: cur, every: everyN, unit, ...(sub || exact ? { next_date: next } : { started_on: started }), type, card, in_ledger: inLedger, note })
+  const fields = () => ({ name: name.trim(), amount: n, currency: cur, every: everyN, unit, ...(sub || exact ? { next_date: next } : {}), started_on: started, type, card, in_ledger: inLedger, note })
 
   const run = async (what: () => Promise<unknown>, done: string) => {
     setBusy(true)
@@ -295,6 +295,18 @@ export function SubscriptionDialog({
                 ))}
               </select>
             </div>
+            {/* Needed for a new one's estimate; otherwise, should it be known. */}
+            <Line icon={<CalendarIcon />} label={t("Started on")}>
+              <DatePicker
+                value={started}
+                onChange={setStarted}
+                label={t("Started on")}
+                max={today()}
+                clearable={!!sub || exact}
+                placeholder={t("Not known")}
+                className={cn("h-[34px] px-2 text-[14px]", box)}
+              />
+            </Line>
             {!ended && (
               <div className={row}>
                 <span />
@@ -313,11 +325,6 @@ export function SubscriptionDialog({
                   ]}
                 />
               </div>
-            )}
-            {!sub && !exact && (
-              <Line icon={<CalendarIcon />} label={t("Started on")}>
-                <DatePicker value={started} onChange={setStarted} label={t("Started on")} max={today()} className={cn("h-[34px] px-2 text-[14px]", box)} />
-              </Line>
             )}
             <Line icon={<RepeatIcon />} label={exact || ended || sub ? t("Renews next") : t("Est. renews next")}>
               {exact || ended ? (

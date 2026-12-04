@@ -72,6 +72,12 @@ function RenewalCard({ hover: { r, rect }, sub }: { hover: Hover; sub?: Subscrip
             <dd className="truncate">{cycleLabel(sub)}</dd>
           </>
         )}
+        {sub?.started_on && (
+          <>
+            <dt className="text-ink-2">{t("Started on")}</dt>
+            <dd className="truncate tabular-nums">{dateLabel(sub.started_on, { month: "short", day: "numeric", year: "numeric" })}</dd>
+          </>
+        )}
         {paidWith && (
           <>
             <dt className="text-ink-2">{t("Paid with")}</dt>

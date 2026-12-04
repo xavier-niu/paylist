@@ -50,7 +50,7 @@ One month as a table, edited in place, like a spreadsheet.
 What you pay for again and again: streaming, cloud storage, the gym, a domain.
 
 - Each renews every so many days, weeks, months or years. A monthly one renews on the same day each month, and in a shorter month on its last day: one on the 31st renews on Feb 28, then Mar 31.
-- Add one by the day it started, and Paylist estimates when it renews next from it and how often it renews; or give that date exactly.
+- Add one by the day it started, and Paylist estimates when it renews next from it and how often it renews; or give that date exactly. The day it started is kept, shown as *Since Mar 2021*.
 - **Nothing is recorded by itself.** When a renewal's day comes, it waits to be confirmed, filled in with the day it was due and its amount: change them to what was actually charged (a day late, a new price), cancel the subscription there if you've stopped it, or undo the renewal after. The amount paid becomes what it costs from then on, and the next renewal date can be changed too.
 - **Paid early?** Within the week before a renewal, confirm it from the list, the timeline or the calendar: the next one still counts from the day it was due (due Nov 20, paid Nov 18: next Dec 20).
 - **Paid from a balance?** Switch off *Into the ledger* for a subscription paid from an app store's or a wallet's balance: its top-up is in the ledger already, so a renewal adds no entry, but is still counted on the subscription.

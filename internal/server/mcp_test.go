@@ -155,7 +155,7 @@ func TestMCPSubscriptions(t *testing.T) {
 	if want.Format("2006-01-02") < time.Now().Format("2006-01-02") {
 		want = want.AddDate(1, 0, 0)
 	}
-	if msg != "" || made.Subscription == nil || made.Subscription.NextDate != want.Format("2006-01-02") {
+	if msg != "" || made.Subscription == nil || made.Subscription.NextDate != want.Format("2006-01-02") || made.Subscription.StartedOn != "2020-03-15" {
 		t.Errorf("create by started_on: %s %+v", msg, made.Subscription)
 	} else if _, msg := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "delete", "id": made.Subscription.ID}); msg != "" {
 		t.Errorf("delete: %s", msg)

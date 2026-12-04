@@ -306,6 +306,9 @@ var migrations = []string{
 	UPDATE ledgers SET subscriptions_off = 1 WHERE owner_id IN (SELECT id FROM users WHERE json_extract(prefs, '$.subscriptions_off') = 1);
 	UPDATE users SET prefs = json_remove(prefs, '$.subscriptions_off');
 	UPDATE ledger_reports SET renewal_days = 3 WHERE renewals = 0 AND renewal_days = 1;`,
+	// When a subscription started, as the user said: "" for one added
+	// before, or not known.
+	`ALTER TABLE subscriptions ADD COLUMN started_on TEXT NOT NULL DEFAULT '';`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

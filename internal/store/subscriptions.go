@@ -56,6 +56,9 @@ type Subscription struct {
 	Unit     string  `json:"unit"`
 	Anchor   int     `json:"anchor_day,omitempty"`
 	NextDate string  `json:"next_date"` // when it renews next, YYYY-MM-DD
+	// StartedOn is when it started (was first paid), as the user said; ""
+	// when not known.
+	StartedOn string `json:"started_on,omitempty"`
 	// InLedger says whether a renewal adds an entry by default: off for one
 	// paid from a balance.
 	InLedger  bool   `json:"in_ledger"`
@@ -83,9 +86,9 @@ type SubscriptionInput struct {
 	Every    *int     `json:"every"`
 	Unit     *string  `json:"unit"`
 	NextDate *string  `json:"next_date"`
-	// StartedOn, instead of NextDate, is the day it started (paid first):
-	// it renews next a cycle on from it, on the first such day from today,
-	// and on that day of the month.
+	// StartedOn is the day it started (paid first), kept; "" when not known.
+	// A new one given it without NextDate renews next a cycle on from it,
+	// on the first such day from today, and on that day of the month.
 	StartedOn *string `json:"started_on"`
 	InLedger  *bool   `json:"in_ledger"`
 	Note      *string `json:"note"`
@@ -170,7 +173,7 @@ func MonthlyShare(amount float64, every int, unit string) float64 {
 	return roundCents(amount * perMonth / float64(every))
 }
 
-const subscriptionCols = `s.id, s.name, s.amount, s.currency, s.type, s.card, s.every, s.unit, s.anchor, s.next_date, s.in_ledger, s.note, s.ended_on, s.created_at, s.updated_at,
+const subscriptionCols = `s.id, s.name, s.amount, s.currency, s.type, s.card, s.every, s.unit, s.anchor, s.next_date, s.started_on, s.in_ledger, s.note, s.ended_on, s.created_at, s.updated_at,
 	(SELECT COUNT(*) FROM subscription_renewals r WHERE r.subscription_id = s.id AND NOT r.skipped),
 	(SELECT COALESCE(SUM(r.amount), 0) FROM subscription_renewals r WHERE r.subscription_id = s.id AND NOT r.skipped),
 	(SELECT COALESCE(MAX(r.date), '') FROM subscription_renewals r WHERE r.subscription_id = s.id AND NOT r.skipped)`
@@ -178,7 +181,7 @@ const subscriptionCols = `s.id, s.name, s.amount, s.currency, s.type, s.card, s.
 func scanSubscription(row interface{ Scan(...any) error }) (*Subscription, error) {
 	var sb Subscription
 	var cents, paid int64
-	if err := row.Scan(&sb.ID, &sb.Name, &cents, &sb.Currency, &sb.Type, &sb.Card, &sb.Every, &sb.Unit, &sb.Anchor, &sb.NextDate, &sb.InLedger,
+	if err := row.Scan(&sb.ID, &sb.Name, &cents, &sb.Currency, &sb.Type, &sb.Card, &sb.Every, &sb.Unit, &sb.Anchor, &sb.NextDate, &sb.StartedOn, &sb.InLedger,
 		&sb.Note, &sb.EndedOn, &sb.CreatedAt, &sb.UpdatedAt, &sb.Renewals, &paid, &sb.LastPaid); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -258,7 +261,7 @@ func (s *Store) cleanSubscription(ctx context.Context, tx *sql.Tx, ledgerID int6
 		sb = *was
 	} else {
 		sb = Subscription{Every: 1, Unit: UnitMonth, InLedger: true}
-		if in.Name == nil || in.Amount == nil || (in.NextDate == nil && in.StartedOn == nil) {
+		if in.Name == nil || in.Amount == nil || (in.NextDate == nil && (in.StartedOn == nil || strings.TrimSpace(*in.StartedOn) == "")) {
 			return sb, errors.New("a subscription needs a name, an amount and the date it started or renews next")
 		}
 		if err := tx.QueryRowContext(ctx, `SELECT currency FROM ledgers WHERE id = ?`, ledgerID).Scan(&sb.Currency); err != nil {
@@ -297,17 +300,27 @@ func (s *Store) cleanSubscription(ctx context.Context, tx *sql.Tx, ledgerID int6
 	if sb.Every < 1 || sb.Every > maxEvery {
 		return sb, errEvery
 	}
-	if in.StartedOn != nil && in.NextDate == nil {
-		start, err := ParseDate(*in.StartedOn)
-		if err != nil {
-			return sb, err
+	if in.StartedOn != nil {
+		sb.StartedOn = ""
+		if strings.TrimSpace(*in.StartedOn) != "" {
+			start, err := ParseDate(*in.StartedOn)
+			if err != nil {
+				return sb, err
+			}
+			from, _ := ParseDate(today.Format(dateLayout))
+			if start.After(from) {
+				return sb, errors.New("a subscription can't have started after today")
+			}
+			sb.StartedOn = start.Format(dateLayout)
+			// A new one without the date it renews next: worked out from when it started.
+			if was == nil && in.NextDate == nil {
+				next := NextRenewal(start, sb.Every, sb.Unit, start.Day())
+				for next.Before(from) {
+					next = NextRenewal(next, sb.Every, sb.Unit, start.Day())
+				}
+				sb.NextDate, sb.Anchor = next.Format(dateLayout), start.Day()
+			}
 		}
-		from, _ := ParseDate(today.Format(dateLayout))
-		next := NextRenewal(start, sb.Every, sb.Unit, start.Day())
-		for next.Before(from) {
-			next = NextRenewal(next, sb.Every, sb.Unit, start.Day())
-		}
-		sb.NextDate, sb.Anchor = next.Format(dateLayout), start.Day()
 	}
 	if in.NextDate != nil {
 		d, err := ParseDate(*in.NextDate)
@@ -377,9 +390,9 @@ func (s *Store) CreateSubscription(ctx context.Context, ledgerID int64, in Subsc
 	}
 	cents, _ := toCents(sb.Amount)
 	ts := now()
-	res, err := tx.ExecContext(ctx, `INSERT INTO subscriptions (ledger_id, name, amount, currency, type, card, every, unit, anchor, next_date, in_ledger, note, ended_on, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		ledgerID, sb.Name, cents, sb.Currency, sb.Type, sb.Card, sb.Every, sb.Unit, sb.Anchor, sb.NextDate, sb.InLedger, sb.Note, sb.EndedOn, ts, ts)
+	res, err := tx.ExecContext(ctx, `INSERT INTO subscriptions (ledger_id, name, amount, currency, type, card, every, unit, anchor, next_date, started_on, in_ledger, note, ended_on, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		ledgerID, sb.Name, cents, sb.Currency, sb.Type, sb.Card, sb.Every, sb.Unit, sb.Anchor, sb.NextDate, sb.StartedOn, sb.InLedger, sb.Note, sb.EndedOn, ts, ts)
 	if err != nil {
 		return nil, err
 	}
@@ -407,8 +420,8 @@ func (s *Store) UpdateSubscription(ctx context.Context, ledgerID, id int64, in S
 	}
 	cents, _ := toCents(sb.Amount)
 	if _, err := tx.ExecContext(ctx, `UPDATE subscriptions SET name = ?, amount = ?, currency = ?, type = ?, card = ?, every = ?, unit = ?, anchor = ?,
-		next_date = ?, in_ledger = ?, note = ?, ended_on = ?, updated_at = ? WHERE ledger_id = ? AND id = ?`,
-		sb.Name, cents, sb.Currency, sb.Type, sb.Card, sb.Every, sb.Unit, sb.Anchor, sb.NextDate, sb.InLedger, sb.Note, sb.EndedOn, now(), ledgerID, id); err != nil {
+		next_date = ?, started_on = ?, in_ledger = ?, note = ?, ended_on = ?, updated_at = ? WHERE ledger_id = ? AND id = ?`,
+		sb.Name, cents, sb.Currency, sb.Type, sb.Card, sb.Every, sb.Unit, sb.Anchor, sb.NextDate, sb.StartedOn, sb.InLedger, sb.Note, sb.EndedOn, now(), ledgerID, id); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {

@@ -336,8 +336,23 @@ func TestStartedOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sb.NextDate != "2026-02-28" || sb.Anchor != 31 || sb.Following != "2026-03-31" {
-		t.Errorf("started Jan 31: next %s, on the %d, then %s", sb.NextDate, sb.Anchor, sb.Following)
+	if sb.NextDate != "2026-02-28" || sb.Anchor != 31 || sb.Following != "2026-03-31" || sb.StartedOn != "2026-01-31" {
+		t.Errorf("started Jan 31: next %s, on the %d, then %s, started %q", sb.NextDate, sb.Anchor, sb.Following, sb.StartedOn)
+	}
+	// Changing when it started keeps when it renews next; it can't be after today; "" forgets it.
+	if sb, err = st.UpdateSubscription(ctx, L, sb.ID, SubscriptionInput{StartedOn: ptr("2025-01-15")}, today); err != nil || sb.StartedOn != "2025-01-15" || sb.NextDate != "2026-02-28" {
+		t.Errorf("update started: %v %+v", err, sb)
+	}
+	if _, err := st.UpdateSubscription(ctx, L, sb.ID, SubscriptionInput{StartedOn: ptr("2026-02-11")}, today); err == nil {
+		t.Error("started tomorrow: no error")
+	}
+	if sb, _ = st.UpdateSubscription(ctx, L, sb.ID, SubscriptionInput{StartedOn: ptr("")}, today); sb.StartedOn != "" {
+		t.Errorf("cleared: started %q", sb.StartedOn)
+	}
+	// Given both, it renews next on the date given, and keeps when it started.
+	both, _ := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("Both"), Amount: ptr(5.0), StartedOn: ptr("2024-06-02"), NextDate: ptr("2026-03-09")}, today)
+	if both.NextDate != "2026-03-09" || both.StartedOn != "2024-06-02" {
+		t.Errorf("both: next %s, started %s", both.NextDate, both.StartedOn)
 	}
 	// Started today: it renews a cycle on, not today.
 	sb, _ = st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("News"), Amount: ptr(9.0), StartedOn: ptr("2026-02-10"), Unit: ptr("year")}, today)

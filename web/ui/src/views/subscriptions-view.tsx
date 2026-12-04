@@ -9,7 +9,7 @@ import { Loading, Skeleton } from "@/components/ui/skeleton"
 import { api, dateLabel, money, thisMonth, type Subscription, type SubscriptionList } from "@/lib/api"
 import { t, tn } from "@/lib/i18n"
 import { optionColor, useApp } from "@/lib/state"
-import { confirmableEarly, cycleLabel, daysUntil, whenLabel } from "@/lib/subscriptions"
+import { confirmableEarly, cycleLabel, daysUntil, sinceLabel, whenLabel } from "@/lib/subscriptions"
 import { cn } from "@/lib/utils"
 import { RenewalCalendar } from "@/views/subscriptions-calendar"
 import { RenewalTimeline } from "@/views/subscriptions-timeline"
@@ -97,6 +97,7 @@ export function SubscriptionsView() {
               <span className="truncate text-[12.5px] text-ink-2">
                 {cycleLabel(s)}
                 {s.card && s.in_ledger && <> · {s.card}</>}
+                {s.started_on && <> · {sinceLabel(s)}</>}
               </span>
             </span>
             {s.type && <Tag name={s.type} color={optionColor(options, "type", s.type)} className="w-32 shrink-0 !bg-transparent !px-0 text-[13px] text-ink-2 !shadow-none max-md:hidden" />}

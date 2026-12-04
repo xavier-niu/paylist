@@ -122,3 +122,8 @@ export function renewsNextFrom(start: string, every: number, unit: CycleUnit): s
   while (d < from) d = nextRenewal(d, every, unit, anchor)
   return d
 }
+
+/** Since when it runs, by month: "Since Mar 2021"; "" when that isn't known. */
+export function sinceLabel(s: Pick<Subscription, "started_on">): string {
+  return s.started_on ? t("Since {date}", { date: dateLabel(s.started_on, { month: "short", year: "numeric" }) }) : ""
+}

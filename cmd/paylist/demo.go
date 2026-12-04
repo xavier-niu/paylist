@@ -134,6 +134,10 @@ func seedSubscriptions(ctx context.Context, st *store.Store, ledger int64, now t
 		every := max(d.every, 1)
 		first := d.first.Format("2006-01-02")
 		in := store.SubscriptionInput{Name: &d.name, Type: &d.typ, Unit: &d.unit, Every: &every, Amount: &d.amount, NextDate: &first, InLedger: &d.inLedger}
+		// It started with its first renewal, when that's come.
+		if !d.first.After(today) {
+			in.StartedOn = &first
+		}
 		if d.card != "" {
 			in.Card = &d.card
 		}

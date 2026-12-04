@@ -207,7 +207,7 @@ type mcpManageSubIn struct {
 	Every     *int     `json:"every,omitempty" jsonschema:"create or update: it renews every this many units (1 by default)"`
 	Unit      *string  `json:"unit,omitempty" jsonschema:"create or update: day, week, month (the default) or year"`
 	NextDate  *string  `json:"next_date,omitempty" jsonschema:"create, update or resume: when it renews next, YYYY-MM-DD; for months and years, its day becomes the day of the month it renews on"`
-	StartedOn *string  `json:"started_on,omitempty" jsonschema:"create or update, instead of next_date: the day it started (was first paid), YYYY-MM-DD; it renews next a cycle on from it, the first such day from today, on its day of the month"`
+	StartedOn *string  `json:"started_on,omitempty" jsonschema:"create or update: the day it started (was first paid), YYYY-MM-DD, not after today; kept and shown with it, empty to forget it. Creating without next_date, it renews next a cycle on from this day, the first such day from today, on its day of the month"`
 	InLedger  *bool    `json:"in_ledger,omitempty" jsonschema:"create or update: whether confirming a renewal adds an entry (true by default); false for one paid from a balance, such as an app store's or a wallet's, whose top-up is in the ledger already"`
 	Note      *string  `json:"note,omitempty" jsonschema:"create or update: a note, such as the account it's on"`
 	Date      string   `json:"date,omitempty" jsonschema:"cancel: the day it was cancelled; today when left out"`
@@ -654,7 +654,7 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "manage_subscription",
-		Description: "Add a subscription to the ledger (create: its name, amount, and either the day it started, started_on, from which Paylist works out when it renews next, or that date exactly, next_date; it repeats monthly unless every and unit say otherwise), " +
+		Description: "Add a subscription to the ledger (create: its name, amount, and either the day it started, started_on, from which Paylist works out when it renews next, or that date exactly, next_date (give both when both are known); it repeats monthly unless every and unit say otherwise), " +
 			"change one (update: only the fields given), cancel one (it stops renewing; its renewals stay), resume one cancelled (with next_date, when it renews next), " +
 			"or delete one and the record of its renewals (the entries they added stay). Confirm with the user before deleting.",
 		Annotations: &mcp.ToolAnnotations{Title: "Manage a subscription", DestructiveHint: &yes, OpenWorldHint: &no},

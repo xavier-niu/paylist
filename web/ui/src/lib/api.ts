@@ -274,6 +274,8 @@ export interface Subscription {
   /** The day of the month it renews on (months and years): a shorter month's last day when the month hasn't it. */
   anchor_day?: number
   next_date: string
+  /** When it started, as the user said; absent when not known. */
+  started_on?: string
   /** The renewal after the next, as Paylist works it out. */
   following?: string
   /** A renewal adds an entry; off for one paid from a balance. */
@@ -293,7 +295,7 @@ export interface Subscription {
 }
 
 export type SubscriptionInput = Partial<Pick<Subscription, "name" | "amount" | "currency" | "type" | "card" | "every" | "unit" | "next_date" | "in_ledger" | "note">> & {
-  /** A new one's start, instead of next_date: it renews next a cycle on from it, the first such day from today. */
+  /** When it started, kept ("" forgets it); a new one given it without next_date renews next a cycle on from it, the first such day from today. */
   started_on?: string
   /** Cancels it on this day; "" resumes it. */
   ended_on?: string
