@@ -1,4 +1,4 @@
-package llm
+package provider
 
 import (
 	"bufio"
@@ -229,7 +229,7 @@ func (c *openAIClient) Step(ctx context.Context, system string, msgs []Message, 
 	case finish == "length":
 		return out, StopMaxTokens, nil
 	case finish == "content_filter":
-		return out, StopRefusal, nil
+		return out, StopDeclined, nil
 	case len(out.ToolCalls) > 0:
 		return out, StopToolUse, nil
 	}

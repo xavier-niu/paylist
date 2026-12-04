@@ -13,7 +13,7 @@ export interface Preset {
 export const PRESETS: Record<string, Preset> = {
   anthropic: {
     label: "Anthropic (Claude)", kind: "anthropic", base_url: "", model: "claude-opus-5-5",
-    models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"],
+    models: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
     note: "Get a key at platform.claude.com. Leave the base URL empty unless you use a gateway.",
   },
   openai: { label: "OpenAI", kind: "openai", base_url: "https://api.openai.com/v1", model: "", models: [], note: "Use a model that supports tool calling." },

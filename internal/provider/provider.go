@@ -1,15 +1,15 @@
-// Package llm runs the agent's model with the user's own key.
+// Package provider runs the agent's model with the user's own key.
 //
 // Provider kinds:
 //   - "anthropic": Claude via the official Anthropic Go SDK.
 //   - "openai":    any OpenAI-compatible Chat Completions API with tool calling —
-//     OpenAI, DeepSeek, OpenRouter, Qwen, Moonshot, Ollama, LiteLLM, vLLM, ...
+//     OpenAI, DeepSeek, OpenRouter, Qwen, Moonshot, Ollama, and compatible gateways.
 //   - "fake":      an offline stand-in for demos and tests (only when enabled).
 //
 // A conversation is kept in a provider-neutral form ([]Message), so the user can
 // switch providers between turns. Claude's own replies also keep their native
-// form (Raw), so its thinking blocks go back to it unchanged.
-package llm
+// form (Raw), so earlier assistant turns go back to it unchanged.
+package provider
 
 import (
 	"bytes"
@@ -96,7 +96,7 @@ const (
 	StopEnd       Stop = "end"        // finished its reply
 	StopToolUse   Stop = "tool_use"   // wants the results of its ToolCalls
 	StopMaxTokens Stop = "max_tokens" // ran out of output tokens
-	StopRefusal   Stop = "refusal"    // declined
+	StopDeclined  Stop = "declined"   // declined to continue
 )
 
 type Client interface {

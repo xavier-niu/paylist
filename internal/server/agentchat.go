@@ -16,7 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/xavier-niu/paylist/internal/agent"
-	"github.com/xavier-niu/paylist/internal/llm"
+	"github.com/xavier-niu/paylist/internal/provider"
 	"github.com/xavier-niu/paylist/internal/store"
 )
 
@@ -70,7 +70,7 @@ func (s *Server) handleGetChat(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	var msgs []llm.Message
+	var msgs []provider.Message
 	_ = json.Unmarshal(c.Messages, &msgs)
 	for i := range msgs {
 		msgs[i].Raw = nil // the provider's own copy: not needed to show it
@@ -125,11 +125,11 @@ var attachmentTypes = map[string]bool{
 
 // checkAttachments vets the files sent with a message: what they are, how big,
 // and for text, that it is text.
-func checkAttachments(in []llm.Attachment) ([]llm.Attachment, error) {
+func checkAttachments(in []provider.Attachment) ([]provider.Attachment, error) {
 	if len(in) > maxAttachments {
 		return nil, fmt.Errorf("Send at most %d files at a time.", maxAttachments)
 	}
-	out := make([]llm.Attachment, 0, len(in))
+	out := make([]provider.Attachment, 0, len(in))
 	for _, a := range in {
 		a.Name = strings.TrimSpace(a.Name)
 		if a.Name == "" {
@@ -176,10 +176,10 @@ func checkAttachments(in []llm.Attachment) ([]llm.Attachment, error) {
 func (s *Server) handleAgentChat(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r.Context())
 	var req struct {
-		ChatID      string           `json:"chat_id"`
-		Message     string           `json:"message"`
-		Attachments []llm.Attachment `json:"attachments"`
-		Today       string           `json:"today"`
+		ChatID      string                `json:"chat_id"`
+		Message     string                `json:"message"`
+		Attachments []provider.Attachment `json:"attachments"`
+		Today       string                `json:"today"`
 	}
 	if !decodeUpTo(w, r, &req, maxAgentTurnBytes) {
 		return
@@ -194,13 +194,13 @@ func (s *Server) handleAgentChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("Write a message of 1–%d characters.", maxAgentMessageChars))
 		return
 	}
-	client, _, err := s.llmClient(r)
+	client, _, err := s.providerClient(r)
 	if err != nil {
-		writeLLMError(w, err)
+		writeProviderError(w, err)
 		return
 	}
 
-	var history []llm.Message
+	var history []provider.Message
 	id, title := req.ChatID, req.Message
 	if title == "" {
 		title = files[0].Name
@@ -231,7 +231,7 @@ func (s *Server) handleAgentChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "This conversation is very long. Start a new one.")
 		return
 	}
-	history = append(agent.Complete(history), llm.Message{Role: "user", Text: req.Message, Attachments: files})
+	history = append(agent.Complete(history), provider.Message{Role: "user", Text: req.Message, Attachments: files})
 
 	today := time.Now()
 	if t, err := store.ParseDate(req.Today); err == nil {
@@ -256,7 +256,7 @@ func (s *Server) handleAgentChat(w http.ResponseWriter, r *http.Request) {
 	}
 	// Save as it goes: the question at once, so the conversation is there
 	// even if the turn fails, then after each step.
-	save := func(h []llm.Message) {
+	save := func(h []provider.Message) {
 		b, err := json.Marshal(h)
 		if err == nil {
 			err = s.opts.Store.SaveChat(context.WithoutCancel(ctx), u.ID, id, title, b)
@@ -278,7 +278,7 @@ func (s *Server) handleAgentChat(w http.ResponseWriter, r *http.Request) {
 		h, err := agent.Run(ctx, client, session, system, history, func(e agent.Event) error {
 			run.add(e)
 			return nil
-		}, func(h []llm.Message) { save(h) })
+		}, func(h []provider.Message) { save(h) })
 		save(agent.Complete(h))
 		switch {
 		case err != nil && run.wasIdle():
@@ -287,7 +287,7 @@ func (s *Server) handleAgentChat(w http.ResponseWriter, r *http.Request) {
 			run.add(map[string]any{"type": "stopped"})
 		case err != nil:
 			status := http.StatusBadGateway
-			var le *llm.Error
+			var le *provider.Error
 			if errors.As(err, &le) {
 				status = le.Status
 			}
@@ -377,10 +377,10 @@ func (s *Server) listMCPTools() []string {
 	return names
 }
 
-func writeLLMError(w http.ResponseWriter, err error) {
-	var le *llm.Error
-	if errors.As(err, &le) {
-		writeError(w, le.Status, le.Msg)
+func writeProviderError(w http.ResponseWriter, err error) {
+	var pe *provider.Error
+	if errors.As(err, &pe) {
+		writeError(w, pe.Status, pe.Msg)
 		return
 	}
 	writeError(w, http.StatusBadGateway, err.Error())

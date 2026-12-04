@@ -135,7 +135,7 @@ func (s *Server) getReports(ctx context.Context, ledgerID, userID int64) (store.
 // aiReady says whether a user has an AI model that can write their reports
 // (the demo model can't).
 func (s *Server) aiReady(ctx context.Context, userID int64) bool {
-	_, cfg, err := s.llmClientFor(ctx, userID)
+	_, cfg, err := s.providerClientFor(ctx, userID)
 	return err == nil && cfg.Kind != "fake"
 }
 

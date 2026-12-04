@@ -28,7 +28,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 RUN mkdir -p /out/data
 
 # ---- runtime ----
-# distroless/static ships CA certificates (needed for HTTPS to LLM providers) and runs as non-root.
+# distroless/static ships CA certificates (needed for HTTPS to model providers) and runs as non-root.
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/paylist /paylist
 COPY --from=build --chown=65532:65532 /out/data /data

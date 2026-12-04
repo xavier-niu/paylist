@@ -198,7 +198,7 @@ cmd/paylist/        main: serve, the `user` subcommands, and the demo data
 internal/store/     SQLite: users, sessions, tokens, entries, options, statistics, agent chats; API-key encryption
 internal/server/    HTTP API, sessions and CSRF guard, the MCP server (mcp.go), the agent endpoint (agentchat.go)
 internal/agent/     the agent loop: the model, with the MCP server's tools through an MCP client session
-internal/llm/       model adapters: Anthropic (official Go SDK), OpenAI-compatible (Chat Completions with tools), the demo model
+internal/provider/  model adapters: Anthropic (official Go SDK), OpenAI-compatible (Chat Completions with tools), the demo model
 web/ui/             the web app: React, TypeScript, Tailwind CSS and shadcn/ui, built by Vite into web/dist
 web/embed.go        embeds web/dist into the binary
 ```

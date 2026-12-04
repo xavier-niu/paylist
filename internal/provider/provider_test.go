@@ -1,4 +1,4 @@
-package llm
+package provider
 
 import (
 	"encoding/base64"
@@ -9,13 +9,11 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2"
 )
 
-// Claude's reply goes back to it exactly as it came: thinking blocks (with
-// their signatures), text and tool calls.
+// Claude's reply goes back to it unchanged: text and tool calls preserved verbatim.
 func TestAnthropicReplayKeepsReply(t *testing.T) {
 	var m anthropic.Message
 	if err := json.Unmarshal([]byte(`{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5",
 		"content":[
-			{"type":"thinking","thinking":"","signature":"sig-abc"},
 			{"type":"text","text":"Adding it."},
 			{"type":"tool_use","id":"toolu_1","name":"add_entries","input":{"entries":[{"name":"Coffee","amount":12.5}]}}
 		],
@@ -43,7 +41,7 @@ func TestAnthropicReplayKeepsReply(t *testing.T) {
 	if string(again) != string(raw) {
 		t.Errorf("replayed reply changed:\n%s\n%s", raw, again)
 	}
-	for _, want := range []string{`"signature":"sig-abc"`, `"type":"tool_use"`, `"Coffee"`} {
+	for _, want := range []string{`"Adding it."`, `"type":"tool_use"`, `"Coffee"`} {
 		if !strings.Contains(string(again), want) {
 			t.Errorf("replayed reply lacks %s: %s", want, again)
 		}

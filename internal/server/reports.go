@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/xavier-niu/paylist/internal/agent"
-	"github.com/xavier-niu/paylist/internal/llm"
+	"github.com/xavier-niu/paylist/internal/provider"
 	"github.com/xavier-niu/paylist/internal/store"
 )
 
@@ -640,7 +640,7 @@ func suggestPrompt(period, lang string) string {
 // report, looking into the ledger with the MCP tools that read it; "" when
 // they have no model (or only the demo one) or it fails.
 func (s *Server) suggest(ctx context.Context, u *store.User, l *store.Ledger, rep *report, lang string) string {
-	client, cfg, err := s.llmClientFor(ctx, u.ID)
+	client, cfg, err := s.providerClientFor(ctx, u.ID)
 	if err != nil || cfg.Kind == "fake" {
 		return ""
 	}
@@ -657,7 +657,7 @@ func (s *Server) suggest(ctx context.Context, u *store.User, l *store.Ledger, re
 	f["today"] = time.Now().Format("2006-01-02")
 	facts, _ := json.Marshal(f)
 	system := suggestPrompt(rep.Period, lang)
-	history, err := agent.Run(ctx, client, session, system, []llm.Message{{Role: "user", Text: string(facts)}}, func(agent.Event) error { return nil }, nil)
+	history, err := agent.Run(ctx, client, session, system, []provider.Message{{Role: "user", Text: string(facts)}}, func(agent.Event) error { return nil }, nil)
 	if err != nil {
 		s.opts.Logger.Warn("report: the model failed; sending it without a suggestion", "user", u.ID, "err", err)
 		return ""

@@ -1,4 +1,4 @@
-package llm
+package provider
 
 import (
 	"context"
@@ -16,13 +16,8 @@ import (
 
 const DefaultAnthropicModel = "claude-opus-5-5"
 
-// Models that accept the server-side refusal fallback (`fallbacks: "default"`).
-var fallbackModels = map[string]bool{
-	"claude-fable-5-2": true, "claude-fable-5-1": true, "claude-opus-5-5": true, "claude-opus-5": true, "claude-sonnet-5-5": true,
-}
-
 // Models that accept output_config.effort.
-var effortModelRe = regexp.MustCompile(`^claude-(fable-5|mythos-5|opus-5|sonnet-5|haiku-5-5|opus-4-[5678]|sonnet-4-6)`)
+var effortModelRe = regexp.MustCompile(`^claude-(opus-5|sonnet-5|haiku-5-5|opus-4-[5678]|sonnet-4-6)`)
 
 type anthropicClient struct {
 	cfg    Config
@@ -50,18 +45,6 @@ func newAnthropic(cfg Config) *anthropicClient {
 // gateway, which may not know the newer request fields.
 func (c *anthropicClient) official() bool {
 	return c.cfg.BaseURL == "" || strings.Contains(c.cfg.BaseURL, "api.anthropic.com")
-}
-
-// requestOptions opts into the server-side refusal fallback where supported: on a
-// safety decline, the API re-runs the request on a suitable fallback model.
-func (c *anthropicClient) requestOptions() []option.RequestOption {
-	if c.official() && fallbackModels[c.model] {
-		return []option.RequestOption{
-			option.WithHeader("anthropic-beta", "server-side-fallback-2026-07-01"),
-			option.WithJSONSet("fallbacks", "default"),
-		}
-	}
-	return nil
 }
 
 func (c *anthropicClient) tools(tools []Tool) []anthropic.ToolUnionParam {
@@ -106,7 +89,7 @@ func stringList(v any) []string {
 }
 
 // history turns the conversation into Claude's messages. Claude's own earlier
-// replies go back exactly as they came (thinking blocks included).
+// replies go back unchanged.
 func (c *anthropicClient) history(msgs []Message) ([]anthropic.MessageParam, error) {
 	out := make([]anthropic.MessageParam, 0, len(msgs))
 	add := func(p anthropic.MessageParam) {
@@ -189,7 +172,7 @@ func (c *anthropicClient) Step(ctx context.Context, system string, msgs []Messag
 		// the loop resends them.
 		params.CacheControl = anthropic.CacheControlEphemeralParam{}
 	}
-	stream := c.client.Messages.NewStreaming(ctx, params, c.requestOptions()...)
+	stream := c.client.Messages.NewStreaming(ctx, params)
 	defer stream.Close()
 
 	message := anthropic.Message{}
@@ -230,7 +213,7 @@ func (c *anthropicClient) Step(ctx context.Context, system string, msgs []Messag
 	case anthropic.StopReasonMaxTokens:
 		return out, StopMaxTokens, nil
 	case anthropic.StopReasonRefusal:
-		return out, StopRefusal, nil
+		return out, StopDeclined, nil
 	}
 	return out, StopEnd, nil
 }

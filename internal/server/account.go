@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/xavier-niu/paylist/internal/llm"
+	"github.com/xavier-niu/paylist/internal/provider"
 	"github.com/xavier-niu/paylist/internal/store"
 )
 
@@ -118,22 +118,22 @@ func (s *Server) handleSaveModel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ms)
 }
 
-// llmClient builds a client from the signed-in user's saved provider and key.
-func (s *Server) llmClient(r *http.Request) (llm.Client, llm.Config, error) {
-	return s.llmClientFor(r.Context(), currentUser(r.Context()).ID)
+// providerClient builds a client from the signed-in user's saved provider and key.
+func (s *Server) providerClient(r *http.Request) (provider.Client, provider.Config, error) {
+	return s.providerClientFor(r.Context(), currentUser(r.Context()).ID)
 }
 
-// llmClientFor is the model a user has chosen, with their key.
-func (s *Server) llmClientFor(ctx context.Context, userID int64) (llm.Client, llm.Config, error) {
+// providerClientFor is the model a user has chosen, with their key.
+func (s *Server) providerClientFor(ctx context.Context, userID int64) (provider.Client, provider.Config, error) {
 	_, conf, key, err := s.opts.Store.ActiveProvider(ctx, userID)
 	if errors.Is(err, store.ErrNotFound) {
-		return nil, llm.Config{}, &llm.Error{Msg: "Choose an AI model and add your API key in Settings first.", Status: http.StatusBadRequest}
+		return nil, provider.Config{}, &provider.Error{Msg: "Choose an AI model and add your API key in Settings first.", Status: http.StatusBadRequest}
 	}
 	if err != nil {
-		return nil, llm.Config{}, &llm.Error{Msg: sentence(err), Status: http.StatusInternalServerError}
+		return nil, provider.Config{}, &provider.Error{Msg: sentence(err), Status: http.StatusInternalServerError}
 	}
-	cfg := llm.Config{Kind: conf.Kind, BaseURL: conf.BaseURL, Model: conf.Model, APIKey: key}
-	client, err := llm.New(cfg, s.opts.AllowFake, s.http)
+	cfg := provider.Config{Kind: conf.Kind, BaseURL: conf.BaseURL, Model: conf.Model, APIKey: key}
+	client, err := provider.New(cfg, s.opts.AllowFake, s.http)
 	return client, cfg, err
 }
 
