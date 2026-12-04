@@ -27,7 +27,8 @@ const box =
   "rounded-[8px] bg-transparent outline-none [&:not(:focus-within,[data-state=open])]:hover:bg-wash " +
   "focus-within:bg-sheet focus-within:shadow-[inset_0_0_0_1.5px_color-mix(in_srgb,var(--blue)_55%,transparent)] " +
   "data-[state=open]:bg-sheet data-[state=open]:shadow-[inset_0_0_0_1.5px_color-mix(in_srgb,var(--blue)_55%,transparent)]"
-const sheet = "gap-0 overflow-hidden rounded-[20px] border border-rule-2 bg-sheet p-0 shadow-[0_16px_48px_rgb(0_0_0/.3)] ring-0 sm:max-w-[520px]"
+// No taller than the screen (a phone's, the keyboard up): what doesn't fit scrolls.
+const sheet = "flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-y-auto overscroll-contain rounded-[20px] border border-rule-2 bg-sheet p-0 shadow-[0_16px_48px_rgb(0_0_0/.3)] ring-0 sm:max-w-[520px]"
 
 function Line({ icon, label, children, htmlFor }: { icon: ReactNode; label: string; children: ReactNode; htmlFor?: string }) {
   return (
@@ -201,7 +202,7 @@ export function SubscriptionPopup({ sub, view, onClose, onDone }: { sub: Subscri
       <DialogContent className={sheet}>
         {/* Which one, and when it renews; under it, the switch: these stay as the side below changes. */}
         {renewable && sub && (
-          <div className="px-7 pt-6">
+          <div className="shrink-0 px-7 pt-6">
             <div className="truncate text-[17px] font-semibold">{sub.name}</div>
             <div className="mt-0.5 truncate text-[13px] text-ink-2">
               {sub.due
@@ -221,7 +222,8 @@ export function SubscriptionPopup({ sub, view, onClose, onDone }: { sub: Subscri
             </div>
           </div>
         )}
-        <div className="overflow-hidden transition-[height] duration-300 ease-[cubic-bezier(.32,.72,0,1)] motion-reduce:transition-none" style={{ height }}>
+        {/* The side shown, scrolling under the name and the switch when it's taller than the screen. */}
+        <div className="min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain transition-[height] duration-300 ease-[cubic-bezier(.32,.72,0,1)] motion-reduce:transition-none" style={{ height }}>
           <div ref={inner}>
             <div
               key={shown}
@@ -529,7 +531,7 @@ export function SubscriptionDialog({
         {/* Its history: changes, renewals, cancelling and resuming, by whom. */}
         {sub && <SubscriptionHistory sub={sub} />}
 
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-rule px-5 py-3.5">
+        <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-1.5 border-t border-rule bg-sheet px-5 py-3.5">
           {sub && canWrite && (
             <>
               <button type="button" className="btn ghost !text-red" onClick={remove} disabled={busy}>
@@ -780,7 +782,7 @@ export function RenewDialog({
           </Line>
           {note && <Hint>{note}</Hint>}
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-rule px-5 py-3.5">
+        <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-1.5 border-t border-rule bg-sheet px-5 py-3.5">
           <button type="button" className="btn ghost !text-red" onClick={() => sub && askCancel(ask, sub.name, cancelIt)} disabled={!!busy}>
             {busy === "cancel" && <Spinner className="size-3.5" />}
             {t("Cancel subscription")}
