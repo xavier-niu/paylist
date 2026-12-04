@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react"
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
 import { CalendarIcon, ChevronDownCircleIcon, CoinsIcon, CreditCardIcon, HashIcon, PencilIcon, PlusIcon, RepeatIcon, RotateCcwIcon, StickyNoteIcon, Trash2Icon, TypeIcon, Undo2Icon } from "lucide-react"
 import { toast } from "sonner"
 
@@ -13,7 +13,7 @@ import { api, currencySymbol, dateLabel, money, today, type CycleUnit, type FxRa
 import { CURRENCIES } from "@/lib/currencies"
 import { t, tn } from "@/lib/i18n"
 import { useApp } from "@/lib/state"
-import { cycleLabel, nextRenewal, renewsNextFrom, shortMonthNote } from "@/lib/subscriptions"
+import { cycleLabel, nextRenewal, opensToRenew, renewsNextFrom, shortMonthNote } from "@/lib/subscriptions"
 import { cn } from "@/lib/utils"
 
 // The forms for a subscription: adding or changing one (with its renewals
@@ -129,21 +129,139 @@ function askCancel(ask: ReturnType<typeof useConfirm>[0], name: string, run: () 
   })
 }
 
+/** A date worked out, not typed: shown in a field's place, greyed. */
+function ReadOnlyDate({ date }: { date: string }) {
+  return (
+    <span className="flex h-[34px] min-w-0 items-center rounded-[8px] bg-wash px-2 text-[14px] text-ink-2 tabular-nums" aria-readonly>
+      <span className="truncate">{date ? dateLabel(date, { weekday: "short", month: "short", day: "numeric", year: "numeric" }) : "—"}</span>
+    </span>
+  )
+}
+
+/** A form's dialog; bare, the form alone, in a dialog around it. */
+function Sheet({ bare, open, onClose, asking, children }: { bare?: boolean; open: boolean; onClose: () => void; asking: ReactNode; children: ReactNode }) {
+  if (bare)
+    return (
+      <>
+        {children}
+        {asking}
+      </>
+    )
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className={sheet}>{children}</DialogContent>
+      {asking}
+    </Dialog>
+  )
+}
+
+export type SubscriptionView = "renew" | "edit"
+
+/**
+ * A subscription, to confirm its renewal or to edit it, the switch at the
+ * top going from one to the other: one due or renewing within two weeks
+ * opens to be confirmed, any other to be edited (unless view says). One
+ * cancelled, or for those who can only view, is only edited (or viewed).
+ */
+export function SubscriptionPopup({ sub, view, onClose, onDone }: { sub: Subscription | null; view?: SubscriptionView; onClose: () => void; onDone: () => void }) {
+  const { canWrite } = useApp()
+  const [shown, setShown] = useState<SubscriptionView>("edit")
+  // Which way the side shown came in: from the right going to Edit, from the left back to Renew.
+  const [from, setFrom] = useState<"left" | "right" | null>(null)
+  const renewable = !!sub && !sub.ended_on && canWrite
+  useEffect(() => {
+    if (!sub) return
+    setShown(renewable ? (view ?? (opensToRenew(sub) ? "renew" : "edit")) : "edit")
+    setFrom(null)
+    // Only as it opens (a subscription, or another).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sub?.id])
+  const pick = (v: SubscriptionView) => {
+    if (v === shown) return
+    setFrom(v === "edit" ? "right" : "left")
+    setShown(v)
+  }
+
+  // Its height follows the side shown, eased from one to the other: watched
+  // from when the dialog puts it on the page (a moment after it opens).
+  const [height, setHeight] = useState<number | undefined>(undefined)
+  const watching = useRef<ResizeObserver | null>(null)
+  const inner = useCallback((el: HTMLDivElement | null) => {
+    watching.current?.disconnect()
+    watching.current = null
+    if (!el) return setHeight(undefined)
+    watching.current = new ResizeObserver(() => setHeight(el.offsetHeight))
+    watching.current.observe(el)
+  }, [])
+
+  const renew = !!sub && shown === "renew" && renewable
+  return (
+    <Dialog open={!!sub} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className={sheet}>
+        {/* Which one, and when it renews; under it, the switch: these stay as the side below changes. */}
+        {renewable && sub && (
+          <div className="px-7 pt-6">
+            <div className="truncate text-[17px] font-semibold">{sub.name}</div>
+            <div className="mt-0.5 truncate text-[13px] text-ink-2">
+              {sub.due
+                ? t("Due {date} · {cycle}", { date: dateLabel(sub.next_date), cycle: cycleLabel(sub) })
+                : t("Renews {date} · {cycle}", { date: dateLabel(sub.next_date), cycle: cycleLabel(sub) })}
+            </div>
+            <div className="mt-3.5">
+              <Segments
+                label={t("Renew or edit")}
+                value={shown}
+                onChange={pick}
+                items={[
+                  ["renew", t("Renew")],
+                  ["edit", t("Edit")],
+                ]}
+              />
+            </div>
+          </div>
+        )}
+        <div className="overflow-hidden transition-[height] duration-300 ease-[cubic-bezier(.32,.72,0,1)] motion-reduce:transition-none" style={{ height }}>
+          <div ref={inner}>
+            <div
+              key={shown}
+              className={cn(
+                "duration-300 ease-[cubic-bezier(.32,.72,0,1)] motion-reduce:animate-none",
+                from && "animate-in fade-in-0",
+                from === "right" && "slide-in-from-right-6",
+                from === "left" && "slide-in-from-left-6",
+              )}
+            >
+              {renew ? (
+                <RenewDialog bare hideTitle sub={sub} onClose={onClose} onDone={onDone} />
+              ) : (
+                <SubscriptionDialog bare hideTitle={renewable} open={!!sub} sub={sub} onClose={onClose} onSaved={onDone} />
+              )}
+            </div>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 /** Adds a subscription, or changes one: its renewals so far, cancelling, resuming and deleting it too. */
 export function SubscriptionDialog({
   open,
   sub,
   onClose,
   onSaved,
-  onRenew,
+  bare,
+  hideTitle,
 }: {
   open: boolean
   /** The one to change; none for a new one. */
   sub?: Subscription | null
   onClose: () => void
   onSaved: () => void
-  /** Confirm its next renewal now (paid early). */
-  onRenew?: (s: Subscription) => void
+  /** Only the form, for a dialog around it (SubscriptionPopup's). */
+  bare?: boolean
+  /** Its title only for screen readers: SubscriptionPopup's switch stands above it. */
+  hideTitle?: boolean
 }) {
   const { ledger, options, reloadOptions, bumpTable, canWrite } = useApp()
   const [ask, asking] = useConfirm()
@@ -256,195 +374,185 @@ export function SubscriptionDialog({
   const anchor = !sub && !exact ? Number(started.slice(8, 10)) : !sub ? Number(next.slice(8, 10)) : next === sub.next_date && sub.anchor_day ? sub.anchor_day : Number(next.slice(8, 10))
   const following = renewsNext && ready ? nextRenewal(renewsNext, everyN, unit, anchor) : ""
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className={sheet}>
-        <form onSubmit={save} className="min-w-0">
-          <div className="px-7 pt-6 pb-1">
-            <DialogTitle className="flex items-center gap-2 text-[13px] font-normal text-ink-2">
-              {sub ? <PencilIcon className="size-4" /> : <PlusIcon className="size-4" />}
-              {sub ? t("Edit subscription") : t("New subscription")}
-            </DialogTitle>
-            <DialogDescription className="sr-only">{t("The subscription's name, amount, how often it renews, and when next.")}</DialogDescription>
+    <Sheet bare={bare} open={open} onClose={onClose} asking={asking}>
+      <form onSubmit={save} className="min-w-0">
+        <div className={cn("px-7 pb-1", hideTitle ? "pt-2" : "pt-6")}>
+          <DialogTitle className={cn("flex items-center gap-2 text-[13px] font-normal text-ink-2", hideTitle && "sr-only")}>
+            {sub ? <PencilIcon className="size-4" /> : <PlusIcon className="size-4" />}
+            {sub ? t("Edit subscription") : t("New subscription")}
+          </DialogTitle>
+          <DialogDescription className="sr-only">{t("The subscription's name, amount, how often it renews, and when next.")}</DialogDescription>
+        </div>
+        <fieldset disabled={!canWrite} className="grid gap-0.5 px-7 pt-2 pb-5">
+          <Line icon={<TypeIcon />} label={t("Name")} htmlFor="sub-name">
+            <span className={cn("flex items-center px-2", box)}>
+              <input id="sub-name" autoFocus={!sub} value={name} onChange={(e) => setName(e.target.value)} maxLength={200} autoComplete="off" className="h-[34px] w-full min-w-0 bg-transparent text-[14px] font-medium outline-none placeholder:font-normal placeholder:text-muted-foreground" />
+            </span>
+          </Line>
+          <Line icon={<HashIcon />} label={t("Amount")} htmlFor="sub-amount">
+            <span className={cn("flex items-center gap-1.5 px-2", box)}>
+              <span className="text-muted-foreground">{currencySymbol(cur)}</span>
+              <input id="sub-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
+            </span>
+          </Line>
+          <Line icon={<CoinsIcon />} label={t("Currency")}>
+            <ChoiceSelect id="sub-currency" value={cur} choices={[ledger.currency, ...CURRENCIES.filter((c) => c !== ledger.currency)]} onChange={setCur} label={t("Currency")} className={cn("h-[34px] w-fit cursor-pointer px-2 text-left text-[14px]", box)} />
+          </Line>
+          {/* How many, then of what, on the line under it. */}
+          <Line icon={<RepeatIcon />} label={t("Renews every")} htmlFor="sub-every">
+            <span className={cn("flex items-center px-2", box)}>
+              <input id="sub-every" inputMode="numeric" value={every} onChange={(e) => setEvery(e.target.value.replace(/\D/g, ""))} aria-label={t("How many")} className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none" />
+            </span>
+          </Line>
+          <div className={row}>
+            <span />
+            <select value={unit} onChange={(e) => setUnit(e.target.value as CycleUnit)} aria-label={t("Unit")} className={cn("h-[34px] w-full cursor-pointer px-2 text-[14px]", box)}>
+              {(["day", "week", "month", "year"] as CycleUnit[]).map((u) => (
+                <option key={u} value={u}>{unitName(u, everyN || 1)}</option>
+              ))}
+            </select>
           </div>
-          <fieldset disabled={!canWrite} className="grid gap-0.5 px-7 pt-2 pb-5">
-            <Line icon={<TypeIcon />} label={t("Name")} htmlFor="sub-name">
-              <span className={cn("flex items-center px-2", box)}>
-                <input id="sub-name" autoFocus={!sub} value={name} onChange={(e) => setName(e.target.value)} maxLength={200} autoComplete="off" className="h-[34px] w-full min-w-0 bg-transparent text-[14px] font-medium outline-none placeholder:font-normal placeholder:text-muted-foreground" />
-              </span>
-            </Line>
-            <Line icon={<HashIcon />} label={t("Amount")} htmlFor="sub-amount">
-              <span className={cn("flex items-center gap-1.5 px-2", box)}>
-                <span className="text-muted-foreground">{currencySymbol(cur)}</span>
-                <input id="sub-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
-              </span>
-            </Line>
-            <Line icon={<CoinsIcon />} label={t("Currency")}>
-              <ChoiceSelect id="sub-currency" value={cur} choices={[ledger.currency, ...CURRENCIES.filter((c) => c !== ledger.currency)]} onChange={setCur} label={t("Currency")} className={cn("h-[34px] w-fit cursor-pointer px-2 text-left text-[14px]", box)} />
-            </Line>
-            {/* How many, then of what, on the line under it. */}
-            <Line icon={<RepeatIcon />} label={t("Renews every")} htmlFor="sub-every">
-              <span className={cn("flex items-center px-2", box)}>
-                <input id="sub-every" inputMode="numeric" value={every} onChange={(e) => setEvery(e.target.value.replace(/\D/g, ""))} aria-label={t("How many")} className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none" />
-              </span>
-            </Line>
+          {/* Needed for a new one's estimate; otherwise, should it be known. */}
+          <Line icon={<CalendarIcon />} label={t("Started on")}>
+            <DatePicker
+              value={started}
+              onChange={setStarted}
+              label={t("Started on")}
+              max={today()}
+              clearable={!!sub || exact}
+              placeholder={t("Not known")}
+              className={cn("h-[34px] px-2 text-[14px]", box)}
+            />
+          </Line>
+          {!ended && (
             <div className={row}>
               <span />
-              <select value={unit} onChange={(e) => setUnit(e.target.value as CycleUnit)} aria-label={t("Unit")} className={cn("h-[34px] w-full cursor-pointer px-2 text-[14px]", box)}>
-                {(["day", "week", "month", "year"] as CycleUnit[]).map((u) => (
-                  <option key={u} value={u}>{unitName(u, everyN || 1)}</option>
-                ))}
-              </select>
-            </div>
-            {/* Needed for a new one's estimate; otherwise, should it be known. */}
-            <Line icon={<CalendarIcon />} label={t("Started on")}>
-              <DatePicker
-                value={started}
-                onChange={setStarted}
-                label={t("Started on")}
-                max={today()}
-                clearable={!!sub || exact}
-                placeholder={t("Not known")}
-                className={cn("h-[34px] px-2 text-[14px]", box)}
-              />
-            </Line>
-            {!ended && (
-              <div className={row}>
-                <span />
-                <Segments
-                  label={t("When it renews next")}
-                  value={exact ? "exact" : "estimate"}
-                  onChange={(v) => {
-                    // To exact: from the date as it was worked out, to change from there.
-                    if (v === "exact" && renewsNext) setNext(renewsNext)
-                    if (v === "estimate" && sub) setNext(sub.next_date)
-                    setExact(v === "exact")
-                  }}
-                  items={[
-                    ["estimate", t("Estimate")],
-                    ["exact", t("Exact date")],
-                  ]}
-                />
-              </div>
-            )}
-            <Line icon={<RepeatIcon />} label={exact || ended || sub ? t("Renews next") : t("Est. renews next")}>
-              {exact || ended ? (
-                // Given exactly; or, cancelled, the day it's to renew when resumed.
-                <DatePicker value={next} onChange={setNext} label={t("Renews next")} className={cn("h-[34px] px-2 text-[14px]", box)} />
-              ) : (
-                // Worked out, not typed: from when it started and the cycle, or as it stands.
-                <span className="flex h-[34px] min-w-0 items-center rounded-[8px] bg-wash px-2 text-[14px] text-ink-2 tabular-nums" aria-readonly>
-                  <span className="truncate">{renewsNext ? dateLabel(renewsNext, { weekday: "short", month: "short", day: "numeric", year: "numeric" }) : "—"}</span>
-                </span>
-              )}
-            </Line>
-            {following && (
-              <Hint id="sub-following">
-                {cycleLabel({ every: everyN, unit, next_date: renewsNext, anchor_day: anchor })} · {t("then {date}", { date: dateLabel(following) })}
-              </Hint>
-            )}
-            <Line icon={<ChevronDownCircleIcon />} label={t("Type")}>
-              <OptionSelect kind="type" label={t("Type")} placeholder={t("Empty")} value={type} options={options.types} onChange={setType} className={box} />
-            </Line>
-            <Line icon={<CreditCardIcon />} label={t("Paid with")}>
-              <PaidWith
-                card={inLedger}
+              <Segments
+                label={t("When it renews next")}
+                value={exact ? "exact" : "estimate"}
                 onChange={(v) => {
-                  setInLedger(v)
-                  setSwitched(true)
+                  // To exact: from the date as it was worked out, to change from there.
+                  if (v === "exact" && renewsNext) setNext(renewsNext)
+                  if (v === "estimate" && sub) setNext(sub.next_date)
+                  setExact(v === "exact")
                 }}
+                items={[
+                  ["estimate", t("Estimate")],
+                  ["exact", t("Exact date")],
+                ]}
               />
-            </Line>
-            <PaidWithSwap card={inLedger} switched={switched}>
-              {inLedger ? (
-                // Each renewal is an entry, with this card; from a balance, there's no entry to put one on.
-                <Line icon={<ChevronDownCircleIcon />} label={t("Card")}>
-                  <OptionSelect kind="card" label={t("Card")} placeholder={t("Empty")} value={card} options={options.cards} onChange={setCard} className={box} />
-                </Line>
-              ) : (
-                <Hint spaced>{t("Renewals add no entry: the balance's top-up is in the ledger already.")}</Hint>
-              )}
-            </PaidWithSwap>
-            <Line icon={<StickyNoteIcon />} label={t("Note")} htmlFor="sub-note">
-              <span className={cn("flex items-center px-2", box)}>
-                <input id="sub-note" value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("Optional")} maxLength={500} className="h-[34px] w-full min-w-0 bg-transparent text-[14px] outline-none placeholder:text-muted-foreground" />
-              </span>
-            </Line>
-          </fieldset>
-
-          {sub && (
-            // Its renewals so far, the latest first; the latest can be taken back.
-            <div className="border-t border-rule px-5 pt-3 pb-3">
-              <div className="flex items-center justify-between px-2 pb-1 text-[12.5px] text-ink-2">
-                <span>
-                  {t("Renewals")}
-                  {sub.renewals > 0 && <> · {money(sub.paid, ledger.currency)}</>}
-                </span>
-                {ended && <span>{t("Cancelled on {date}", { date: dateLabel(sub.ended_on!) })}</span>}
-              </div>
-              {renewals === null ? (
-                <div className="px-2 py-2"><Spinner className="size-4 text-ink-2" /></div>
-              ) : renewals.length === 0 ? (
-                <p className="px-2 py-1.5 text-[13px] text-ink-2">{t("None confirmed yet.")}</p>
-              ) : (
-                <ul className="max-h-[188px] overflow-y-auto">
-                  {renewals.slice(0, 24).map((r, i) => (
-                    <li key={r.id} className="flex h-9 items-center gap-3 rounded-[8px] px-2 text-[13.5px] hover:bg-wash">
-                      <span className="w-28 shrink-0 text-ink-2 tabular-nums">{dateLabel(r.skipped ? r.due_date : r.date!)}</span>
-                      <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-2">
-                        {r.skipped ? t("Skipped") : r.entry_id ? t("In the ledger") : t("Not in the ledger")}
-                      </span>
-                      {!r.skipped && r.amount != null && (
-                        <span className="flex items-baseline gap-2 tabular-nums">
-                          {r.orig_currency && r.orig_amount != null && <span className="text-[12px] text-muted-foreground">{money(r.orig_amount, r.orig_currency)}</span>}
-                          {money(r.amount, ledger.currency)}
-                        </span>
-                      )}
-                      {i === 0 && canWrite && (
-                        <button type="button" onClick={() => void undo()} disabled={busy} className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-sheet hover:text-ink" aria-label={t("Undo this renewal")} title={t("Undo this renewal")}>
-                          <Undo2Icon className="size-3.5" />
-                        </button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
             </div>
           )}
+          <Line icon={<RepeatIcon />} label={exact || ended || sub ? t("Renews next") : t("Est. renews next")}>
+            {exact || ended ? (
+              // Given exactly; or, cancelled, the day it's to renew when resumed.
+              <DatePicker value={next} onChange={setNext} label={t("Renews next")} className={cn("h-[34px] px-2 text-[14px]", box)} />
+            ) : (
+              // Worked out, not typed: from when it started and the cycle, or as it stands.
+              <ReadOnlyDate date={renewsNext} />
+            )}
+          </Line>
+          {following && (
+            <Hint id="sub-following">
+              {cycleLabel({ every: everyN, unit, next_date: renewsNext, anchor_day: anchor })} · {t("then {date}", { date: dateLabel(following) })}
+            </Hint>
+          )}
+          <Line icon={<ChevronDownCircleIcon />} label={t("Type")}>
+            <OptionSelect kind="type" label={t("Type")} placeholder={t("Empty")} value={type} options={options.types} onChange={setType} className={box} />
+          </Line>
+          <Line icon={<CreditCardIcon />} label={t("Paid with")}>
+            <PaidWith
+              card={inLedger}
+              onChange={(v) => {
+                setInLedger(v)
+                setSwitched(true)
+              }}
+            />
+          </Line>
+          <PaidWithSwap card={inLedger} switched={switched}>
+            {inLedger ? (
+              // Each renewal is an entry, with this card; from a balance, there's no entry to put one on.
+              <Line icon={<ChevronDownCircleIcon />} label={t("Card")}>
+                <OptionSelect kind="card" label={t("Card")} placeholder={t("Empty")} value={card} options={options.cards} onChange={setCard} className={box} />
+              </Line>
+            ) : (
+              <Hint spaced>{t("Renewals add no entry: the balance's top-up is in the ledger already.")}</Hint>
+            )}
+          </PaidWithSwap>
+          <Line icon={<StickyNoteIcon />} label={t("Note")} htmlFor="sub-note">
+            <span className={cn("flex items-center px-2", box)}>
+              <input id="sub-note" value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("Optional")} maxLength={500} className="h-[34px] w-full min-w-0 bg-transparent text-[14px] outline-none placeholder:text-muted-foreground" />
+            </span>
+          </Line>
+        </fieldset>
 
-          <div className="flex flex-wrap items-center gap-1.5 border-t border-rule px-5 py-3.5">
-            {sub && canWrite && (
-              <>
-                <button type="button" className="btn ghost !text-red" onClick={remove} disabled={busy}>
-                  <Trash2Icon /> {confirmDelete ? t("Click again to delete") : t("Delete")}
-                </button>
-                {ended ? (
-                  <button type="button" className="btn ghost" onClick={resume} disabled={busy || !next}>
-                    <RotateCcwIcon /> {t("Resume")}
-                  </button>
-                ) : (
-                  <button type="button" className="btn ghost !text-red" onClick={cancelIt} disabled={busy}>
-                    {t("Cancel subscription")}
-                  </button>
-                )}
-              </>
-            )}
-            <span className="flex-1" />
-            {sub && !ended && canWrite && onRenew && (
-              <button type="button" className="btn quiet" onClick={() => (onClose(), onRenew(sub))} disabled={busy}>
-                {t("Confirm a renewal")}
-              </button>
-            )}
-            {canWrite && (
-              <button type="submit" className="btn" disabled={!ready || busy}>
-                {busy && <Spinner className="size-3.5" />}
-                {sub ? t("Save") : t("Add")}
-              </button>
+        {sub && (
+          // Its renewals so far, the latest first; the latest can be taken back.
+          <div className="border-t border-rule px-5 pt-3 pb-3">
+            <div className="flex items-center justify-between px-2 pb-1 text-[12.5px] text-ink-2">
+              <span>
+                {t("Renewals")}
+                {sub.renewals > 0 && <> · {money(sub.paid, ledger.currency)}</>}
+              </span>
+              {ended && <span>{t("Cancelled on {date}", { date: dateLabel(sub.ended_on!) })}</span>}
+            </div>
+            {renewals === null ? (
+              <div className="px-2 py-2"><Spinner className="size-4 text-ink-2" /></div>
+            ) : renewals.length === 0 ? (
+              <p className="px-2 py-1.5 text-[13px] text-ink-2">{t("None confirmed yet.")}</p>
+            ) : (
+              <ul className="max-h-[188px] overflow-y-auto">
+                {renewals.slice(0, 24).map((r, i) => (
+                  <li key={r.id} className="flex h-9 items-center gap-3 rounded-[8px] px-2 text-[13.5px] hover:bg-wash">
+                    <span className="w-28 shrink-0 text-ink-2 tabular-nums">{dateLabel(r.skipped ? r.due_date : r.date!)}</span>
+                    <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-2">
+                      {r.skipped ? t("Skipped") : r.entry_id ? t("In the ledger") : t("Not in the ledger")}
+                    </span>
+                    {!r.skipped && r.amount != null && (
+                      <span className="flex items-baseline gap-2 tabular-nums">
+                        {r.orig_currency && r.orig_amount != null && <span className="text-[12px] text-muted-foreground">{money(r.orig_amount, r.orig_currency)}</span>}
+                        {money(r.amount, ledger.currency)}
+                      </span>
+                    )}
+                    {i === 0 && canWrite && (
+                      <button type="button" onClick={() => void undo()} disabled={busy} className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-sheet hover:text-ink" aria-label={t("Undo this renewal")} title={t("Undo this renewal")}>
+                        <Undo2Icon className="size-3.5" />
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
             )}
           </div>
-        </form>
-      </DialogContent>
-      {asking}
-    </Dialog>
+        )}
+
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-rule px-5 py-3.5">
+          {sub && canWrite && (
+            <>
+              <button type="button" className="btn ghost !text-red" onClick={remove} disabled={busy}>
+                <Trash2Icon /> {confirmDelete ? t("Click again to delete") : t("Delete")}
+              </button>
+              {ended ? (
+                <button type="button" className="btn ghost" onClick={resume} disabled={busy || !next}>
+                  <RotateCcwIcon /> {t("Resume")}
+                </button>
+              ) : (
+                <button type="button" className="btn ghost !text-red" onClick={cancelIt} disabled={busy}>
+                  {t("Cancel subscription")}
+                </button>
+              )}
+            </>
+          )}
+          <span className="flex-1" />
+          {canWrite && (
+            <button type="submit" className="btn" disabled={!ready || busy}>
+              {busy && <Spinner className="size-3.5" />}
+              {sub ? t("Save") : t("Add")}
+            </button>
+          )}
+        </div>
+      </form>
+    </Sheet>
   )
 }
 
@@ -453,7 +561,21 @@ export function SubscriptionDialog({
  * (the day it was due, and its amount, until said otherwise), whether it
  * goes into the ledger, and when it renews after. Or cancels it.
  */
-export function RenewDialog({ sub, onClose, onDone }: { sub: Subscription | null; onClose: () => void; onDone: () => void }) {
+export function RenewDialog({
+  sub,
+  onClose,
+  onDone,
+  bare,
+  hideTitle,
+}: {
+  sub: Subscription | null
+  onClose: () => void
+  onDone: () => void
+  /** Only the form, for a dialog around it (SubscriptionPopup's). */
+  bare?: boolean
+  /** Its title only for screen readers: SubscriptionPopup's switch stands above it. */
+  hideTitle?: boolean
+}) {
   const { ledger, options, reloadOptions, bumpTable } = useApp()
   const [ask, asking] = useConfirm()
   const open = !!sub
@@ -464,6 +586,8 @@ export function RenewDialog({ sub, onClose, onDone }: { sub: Subscription | null
   const [type, setType] = useState("")
   const [card, setCard] = useState("")
   const [next, setNext] = useState("")
+  // When it renews after: worked out from the day it was due and how often it renews, or a date given exactly.
+  const [exact, setExact] = useState(false)
   // Without a rate for its currency: what it came to in the ledger's, typed.
   const [inLedgerCur, setInLedgerCur] = useState("")
   const [busy, setBusy] = useState<"confirm" | "cancel" | null>(null)
@@ -478,6 +602,7 @@ export function RenewDialog({ sub, onClose, onDone }: { sub: Subscription | null
     setType(sub.type)
     setCard(sub.card)
     setNext(sub.following ?? "")
+    setExact(false)
   }, [sub])
 
   const cur = sub?.currency ?? ledger.currency
@@ -494,7 +619,7 @@ export function RenewDialog({ sub, onClose, onDone }: { sub: Subscription | null
     try {
       const res = await api.renew(
         sub.id,
-        { date, amount: n, ...(foreign ? { orig_amount: typed, orig_currency: cur } : {}), in_ledger: inLedger, type, card, next_date: next },
+        { date, amount: n, ...(foreign ? { orig_amount: typed, orig_currency: cur } : {}), in_ledger: inLedger, type, card, ...(exact ? { next_date: next } : {}) },
       )
       const msg = t("Confirmed {name}; it renews next on {date}.", { name: sub.name, date: dateLabel(res.subscription.next_date) })
       toast.success(msg, {
@@ -555,99 +680,118 @@ export function RenewDialog({ sub, onClose, onDone }: { sub: Subscription | null
 
   const note = sub ? shortMonthNote(sub, next) : ""
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className={sheet}>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (ready && !busy) void finish()
-          }}
-          className="min-w-0"
-        >
-          <div className="px-7 pt-6 pb-1">
-            <DialogTitle className="flex items-center gap-2 text-[13px] font-normal text-ink-2">
-              <RepeatIcon className="size-4" /> {t("Confirm renewal")}
-            </DialogTitle>
-            <div className="mt-2 text-[17px] font-semibold">{sub?.name}</div>
-            <DialogDescription className="mt-0.5 text-[13px] text-ink-2">
-              {sub && t("Due {date} · {cycle}", { date: dateLabel(sub.next_date), cycle: cycleLabel(sub) })}
-            </DialogDescription>
-          </div>
-          <div className="grid gap-0.5 px-7 pt-3 pb-5">
-            <Line icon={<CalendarIcon />} label={t("Paid on")}>
-              <DatePicker value={date} onChange={setDate} label={t("Paid on")} className={cn("h-[34px] px-2 text-[14px]", box)} />
-            </Line>
-            {sub && date !== "" && date < sub.next_date && <Hint>{t("Paid early: the next renewal still counts from {date}, the day it was due.", { date: dateLabel(sub.next_date) })}</Hint>}
-            <Line icon={<HashIcon />} label={t("Amount")} htmlFor="renew-amount">
+    <Sheet bare={bare} open={open} onClose={onClose} asking={asking}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (ready && !busy) void finish()
+        }}
+        className="min-w-0"
+      >
+        <div className={cn("px-7 pb-1", hideTitle ? "pt-2" : "pt-6")}>
+          <DialogTitle className={cn("flex items-center gap-2 text-[13px] font-normal text-ink-2", hideTitle && "sr-only")}>
+            <RepeatIcon className="size-4" /> {t("Confirm renewal")}
+          </DialogTitle>
+          {/* Hidden: SubscriptionPopup's header says it. */}
+          <div className={cn("mt-2 text-[17px] font-semibold", hideTitle && "sr-only")}>{sub?.name}</div>
+          <DialogDescription className={cn("mt-0.5 text-[13px] text-ink-2", hideTitle && "sr-only")}>
+            {sub && t("Due {date} · {cycle}", { date: dateLabel(sub.next_date), cycle: cycleLabel(sub) })}
+          </DialogDescription>
+        </div>
+        <div className="grid gap-0.5 px-7 pt-3 pb-5">
+          <Line icon={<CalendarIcon />} label={t("Paid on")}>
+            <DatePicker value={date} onChange={setDate} label={t("Paid on")} className={cn("h-[34px] px-2 text-[14px]", box)} />
+          </Line>
+          {sub && date !== "" && date < sub.next_date && <Hint>{t("Paid early: the next renewal still counts from {date}, the day it was due.", { date: dateLabel(sub.next_date) })}</Hint>}
+          <Line icon={<HashIcon />} label={t("Amount")} htmlFor="renew-amount">
+            <span className={cn("flex items-center gap-1.5 px-2", box)}>
+              <span className="text-muted-foreground">{currencySymbol(cur)}</span>
+              <input id="renew-amount" autoFocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
+            </span>
+          </Line>
+          {foreign && (
+            <Hint id="renew-converted" tone={fx?.error ? "red" : undefined}>
+              {!fx
+                ? t("Getting the rate…")
+                : fx.error
+                  ? fx.error
+                  : (Number.isFinite(n) ? "≈ " + money(n, ledger.currency) + " · " : "") + t("1 {from} = {rate} {to}", { from: cur, rate: String(+fx.rate!.rate.toPrecision(6)), to: ledger.currency })}
+            </Hint>
+          )}
+          {noRate && (
+            <Line icon={<HashIcon />} label={t("In {currency}", { currency: ledger.currency })} htmlFor="renew-ledger-amount">
               <span className={cn("flex items-center gap-1.5 px-2", box)}>
-                <span className="text-muted-foreground">{currencySymbol(cur)}</span>
-                <input id="renew-amount" autoFocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
+                <span className="text-muted-foreground">{currencySymbol(ledger.currency)}</span>
+                <input id="renew-ledger-amount" inputMode="decimal" value={inLedgerCur} onChange={(e) => setInLedgerCur(e.target.value)} placeholder={t("What it came to")} className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
               </span>
             </Line>
-            {foreign && (
-              <Hint id="renew-converted" tone={fx?.error ? "red" : undefined}>
-                {!fx
-                  ? t("Getting the rate…")
-                  : fx.error
-                    ? fx.error
-                    : (Number.isFinite(n) ? "≈ " + money(n, ledger.currency) + " · " : "") + t("1 {from} = {rate} {to}", { from: cur, rate: String(+fx.rate!.rate.toPrecision(6)), to: ledger.currency })}
-              </Hint>
+          )}
+          {sub && Number.isFinite(typed) && Math.round(typed * 100) !== Math.round(sub.amount * 100) && <Hint>{t("It costs this from now on.")}</Hint>}
+          <Line icon={<CreditCardIcon />} label={t("Paid with")}>
+            <PaidWith
+              card={inLedger}
+              onChange={(v) => {
+                setInLedger(v)
+                setSwitched(true)
+              }}
+            />
+          </Line>
+          <PaidWithSwap card={inLedger} switched={switched}>
+            {inLedger ? (
+              // The entry it adds: its card and type.
+              <>
+                <Line icon={<ChevronDownCircleIcon />} label={t("Card")}>
+                  <OptionSelect kind="card" label={t("Card")} placeholder={t("Empty")} value={card} options={options.cards} onChange={setCard} className={box} />
+                </Line>
+                <Line icon={<ChevronDownCircleIcon />} label={t("Type")}>
+                  <OptionSelect kind="type" label={t("Type")} placeholder={t("Empty")} value={type} options={options.types} onChange={setType} className={box} />
+                </Line>
+              </>
+            ) : (
+              <Hint spaced>{t("Only the renewal is recorded, not an entry: the balance's top-up is in the ledger already.")}</Hint>
             )}
-            {noRate && (
-              <Line icon={<HashIcon />} label={t("In {currency}", { currency: ledger.currency })} htmlFor="renew-ledger-amount">
-                <span className={cn("flex items-center gap-1.5 px-2", box)}>
-                  <span className="text-muted-foreground">{currencySymbol(ledger.currency)}</span>
-                  <input id="renew-ledger-amount" inputMode="decimal" value={inLedgerCur} onChange={(e) => setInLedgerCur(e.target.value)} placeholder={t("What it came to")} className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
-                </span>
-              </Line>
-            )}
-            {sub && Number.isFinite(typed) && Math.round(typed * 100) !== Math.round(sub.amount * 100) && <Hint>{t("It costs this from now on.")}</Hint>}
-            <Line icon={<CreditCardIcon />} label={t("Paid with")}>
-              <PaidWith
-                card={inLedger}
-                onChange={(v) => {
-                  setInLedger(v)
-                  setSwitched(true)
-                }}
-              />
-            </Line>
-            <PaidWithSwap card={inLedger} switched={switched}>
-              {inLedger ? (
-                // The entry it adds: its card and type.
-                <>
-                  <Line icon={<ChevronDownCircleIcon />} label={t("Card")}>
-                    <OptionSelect kind="card" label={t("Card")} placeholder={t("Empty")} value={card} options={options.cards} onChange={setCard} className={box} />
-                  </Line>
-                  <Line icon={<ChevronDownCircleIcon />} label={t("Type")}>
-                    <OptionSelect kind="type" label={t("Type")} placeholder={t("Empty")} value={type} options={options.types} onChange={setType} className={box} />
-                  </Line>
-                </>
-              ) : (
-                <Hint spaced>{t("Only the renewal is recorded, not an entry: the balance's top-up is in the ledger already.")}</Hint>
-              )}
-            </PaidWithSwap>
-            <Line icon={<RepeatIcon />} label={t("Renews next")}>
+          </PaidWithSwap>
+          <div className={row}>
+            <span />
+            <Segments
+              label={t("When it renews next")}
+              value={exact ? "exact" : "estimate"}
+              onChange={(v) => {
+                // Back to the estimate: the date as worked out.
+                if (v === "estimate" && sub) setNext(sub.following ?? "")
+                setExact(v === "exact")
+              }}
+              items={[
+                ["estimate", t("Estimate")],
+                ["exact", t("Exact date")],
+              ]}
+            />
+          </div>
+          <Line icon={<RepeatIcon />} label={exact ? t("Renews next") : t("Est. renews next")}>
+            {exact ? (
               <DatePicker value={next} onChange={setNext} label={t("Renews next")} min={sub?.next_date} className={cn("h-[34px] px-2 text-[14px]", box)} />
-            </Line>
-            {note && <Hint>{note}</Hint>}
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5 border-t border-rule px-5 py-3.5">
-            <button type="button" className="btn ghost !text-red" onClick={() => sub && askCancel(ask, sub.name, cancelIt)} disabled={!!busy}>
-              {busy === "cancel" && <Spinner className="size-3.5" />}
-              {t("Cancel subscription")}
-            </button>
-            <span className="flex-1" />
-            <button type="button" className="btn ghost" onClick={onClose}>
-              {t("Close")}
-            </button>
-            <button type="submit" className="btn" disabled={!ready || !!busy}>
-              {busy === "confirm" && <Spinner className="size-3.5" />}
-              {t("Confirm")}
-            </button>
-          </div>
-        </form>
-      </DialogContent>
-      {asking}
-    </Dialog>
+            ) : (
+              // Worked out: a cycle on from the day it was due, not the day it was paid.
+              <ReadOnlyDate date={next} />
+            )}
+          </Line>
+          {note && <Hint>{note}</Hint>}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-rule px-5 py-3.5">
+          <button type="button" className="btn ghost !text-red" onClick={() => sub && askCancel(ask, sub.name, cancelIt)} disabled={!!busy}>
+            {busy === "cancel" && <Spinner className="size-3.5" />}
+            {t("Cancel subscription")}
+          </button>
+          <span className="flex-1" />
+          <button type="button" className="btn ghost" onClick={onClose}>
+            {t("Close")}
+          </button>
+          <button type="submit" className="btn" disabled={!ready || !!busy}>
+            {busy === "confirm" && <Spinner className="size-3.5" />}
+            {t("Confirm")}
+          </button>
+        </div>
+      </form>
+    </Sheet>
   )
 }

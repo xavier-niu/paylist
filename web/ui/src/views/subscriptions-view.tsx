@@ -4,12 +4,12 @@ import { toast } from "sonner"
 
 import { PageHeader } from "@/components/month-picker"
 import { Tag } from "@/components/option-select"
-import { RenewDialog, SubscriptionDialog } from "@/components/subscription-dialogs"
+import { SubscriptionDialog, SubscriptionPopup, type SubscriptionView } from "@/components/subscription-dialogs"
 import { Loading, Skeleton } from "@/components/ui/skeleton"
 import { api, dateLabel, money, thisMonth, type Subscription, type SubscriptionList } from "@/lib/api"
 import { t, tn } from "@/lib/i18n"
 import { optionColor, useApp } from "@/lib/state"
-import { confirmableEarly, cycleLabel, daysUntil, sinceLabel, whenLabel } from "@/lib/subscriptions"
+import { cycleLabel, daysUntil, sinceLabel, whenLabel } from "@/lib/subscriptions"
 import { cn } from "@/lib/utils"
 import { RenewalCalendar } from "@/views/subscriptions-calendar"
 import { RenewalTimeline } from "@/views/subscriptions-timeline"
@@ -37,8 +37,10 @@ const VIEW_KEY = "paylist.subscriptions.view"
 export function SubscriptionsView() {
   const { ledger, canWrite, tableVersion, options } = useApp()
   const [list, setList] = useState<SubscriptionList | null>(null)
-  const [editing, setEditing] = useState<{ sub: Subscription | null } | null>(null)
-  const [renewing, setRenewing] = useState<Subscription | null>(null)
+  // Adding one; and the one open, to be confirmed or edited (as it opens unless said).
+  const [adding, setAdding] = useState(false)
+  const [opened, setOpened] = useState<{ sub: Subscription; view?: SubscriptionView } | null>(null)
+  const open = (sub: Subscription, view?: SubscriptionView) => setOpened({ sub, view })
   const [showEnded, setShowEnded] = useState(false)
   // Running ones on a timeline (at first), as a list or a calendar, as last chosen on this device.
   const [view, setView] = useState<RunningView>(() => {
@@ -87,7 +89,7 @@ export function SubscriptionsView() {
     return (
       <li key={s.id}>
         <div className={cn("flex min-h-14 items-center gap-3 rounded-[12px] px-3 py-2 text-[14px]", canWrite && "hover:bg-wash")}>
-          <button type="button" onClick={() => setEditing({ sub: s })} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-label={t("Edit {name}", { name: s.name })}>
+          <button type="button" onClick={() => open(s)} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-label={t("Open {name}", { name: s.name })}>
             <span className="dot" data-color={s.type ? optionColor(options, "type", s.type) : "gray"} />
             <span className="grid min-w-0 flex-1">
               <span className="flex min-w-0 items-center gap-2">
@@ -121,14 +123,8 @@ export function SubscriptionsView() {
             </span>
           </button>
           {s.due && canWrite && (
-            <button type="button" className="pill dark !h-8 shrink-0 !px-3.5 text-[13px]" onClick={() => setRenewing(s)}>
+            <button type="button" className="pill dark !h-8 shrink-0 !px-3.5 text-[13px]" onClick={() => open(s, "renew")}>
               {t("Confirm")}
-            </button>
-          )}
-          {/* Renewing within the week: paid early, it can be confirmed now. */}
-          {confirmableEarly(s) && canWrite && (
-            <button type="button" className="pill soft !h-8 shrink-0 !px-3.5 text-[13px]" onClick={() => setRenewing(s)}>
-              {t("Confirm early")}
             </button>
           )}
         </div>
@@ -140,7 +136,7 @@ export function SubscriptionsView() {
     <div className="mx-auto w-full max-w-[1000px] px-4 pt-5 pb-16 sm:px-8">
       <PageHeader title={t("Subscriptions")} meta={list && list.running > 0 ? tn(list.running, "{n} running", "{n} running") : undefined}>
         {canWrite && (
-          <button type="button" className="pill dark !h-8 !px-3.5 text-[13px]" onClick={() => setEditing({ sub: null })}>
+          <button type="button" className="pill dark !h-8 !px-3.5 text-[13px]" onClick={() => setAdding(true)}>
             <PlusIcon /> {t("New subscription")}
           </button>
         )}
@@ -170,7 +166,7 @@ export function SubscriptionsView() {
             {t("Add what you pay for again and again. When one renews, Paylist asks you to confirm what was actually paid, and adds it to the ledger, unless it was paid from a balance.")}
           </p>
           {canWrite && (
-            <button type="button" className="btn mt-2" onClick={() => setEditing({ sub: null })}>
+            <button type="button" className="btn mt-2" onClick={() => setAdding(true)}>
               <PlusIcon /> {t("New subscription")}
             </button>
           )}
@@ -212,11 +208,11 @@ export function SubscriptionsView() {
                 />
               </div>
               {view === "timeline" ? (
-                <RenewalTimeline subs={subs} onEdit={(s) => setEditing({ sub: s })} onRenew={setRenewing} />
+                <RenewalTimeline subs={subs} onOpen={open} />
               ) : view === "list" ? (
                 <ul>{running.map(row)}</ul>
               ) : (
-                <RenewalCalendar subs={subs} onEdit={(s) => setEditing({ sub: s })} onRenew={setRenewing} />
+                <RenewalCalendar subs={subs} onOpen={open} />
               )}
             </section>
           )}
@@ -236,8 +232,8 @@ export function SubscriptionsView() {
         </div>
       )}
 
-      <SubscriptionDialog open={!!editing} sub={editing?.sub} onClose={() => setEditing(null)} onSaved={load} onRenew={setRenewing} />
-      <RenewDialog sub={renewing} onClose={() => setRenewing(null)} onDone={load} />
+      <SubscriptionDialog open={adding} onClose={() => setAdding(false)} onSaved={load} />
+      <SubscriptionPopup sub={opened?.sub ?? null} view={opened?.view} onClose={() => setOpened(null)} onDone={load} />
     </div>
   )
 }

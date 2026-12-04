@@ -4,7 +4,7 @@ import { createPortal } from "react-dom"
 import { dateLabel, money, type MonthRenewal, type Subscription } from "@/lib/api"
 import { t } from "@/lib/i18n"
 import { useApp } from "@/lib/state"
-import { confirmsOnClick, cycleLabel, nameColor, renewalStatus } from "@/lib/subscriptions"
+import { cycleLabel, nameColor, opensToRenew, renewalStatus } from "@/lib/subscriptions"
 import { cn } from "@/lib/utils"
 
 // The card that shows over a renewal (a timeline's tile, a calendar's
@@ -91,7 +91,8 @@ function RenewalCard({ hover: { r, rect }, sub }: { hover: Hover; sub?: Subscrip
           </>
         )}
       </dl>
-      {sub && <div className="mt-2 border-t border-rule pt-1.5 text-[12px] text-ink-2">{!canWrite || !confirmsOnClick(r, sub) ? t("Click to open the subscription.") : r.status === "due" ? t("Click to confirm it.") : t("Click to confirm it early.")}</div>}
+      {sub && <div className="mt-2 border-t border-rule pt-1.5 text-[12px] text-ink-2">{canWrite && opensToRenew(sub) ? t("Click to confirm it, or edit it.") : t("Click to open the subscription.")}</div>}
     </div>
   )
 }
+

@@ -7,14 +7,14 @@ import { api, dateLabel, money, monthLabel, shiftMonth, thisMonth, today, type M
 import { t } from "@/lib/i18n"
 import { useApp } from "@/lib/state"
 import { cn } from "@/lib/utils"
-import { confirmsOnClick, nameColor, renewalStatus } from "@/lib/subscriptions"
+import { nameColor, renewalStatus } from "@/lib/subscriptions"
 import { useRenewalHover } from "@/components/renewal-hover"
 
 // The subscriptions' renewals along a line of days, today in the middle:
 // those confirmed in the months before, greyed, and those to come after,
 // each a flag with its name standing on its day, stacked when they'd touch. Scrolls sideways;
-// Today brings it back. A due one opens to be confirmed; any other, its
-// subscription.
+// Today brings it back. A click on one opens its subscription, to be
+// confirmed or edited.
 
 const DAY = 22 // px a day
 const FLAG = 24 // a flag's height
@@ -42,8 +42,8 @@ const AFTER = 3 // and after
 
 const daysBetween = (a: string, b: string) => Math.round((new Date(b + "T00:00").getTime() - new Date(a + "T00:00").getTime()) / 86400000)
 
-export function RenewalTimeline({ subs, onEdit, onRenew }: { subs: Subscription[]; onEdit: (s: Subscription) => void; onRenew: (s: Subscription) => void }) {
-  const { ledger, canWrite, tableVersion } = useApp()
+export function RenewalTimeline({ subs, onOpen }: { subs: Subscription[]; onOpen: (s: Subscription) => void }) {
+  const { ledger, tableVersion } = useApp()
   const now = today()
   const months = useMemo(() => Array.from({ length: BEFORE + AFTER + 1 }, (_, i) => shiftMonth(thisMonth(), i - BEFORE)), [])
   const start = `${months[0]}-01`
@@ -114,12 +114,10 @@ export function RenewalTimeline({ subs, onEdit, onRenew }: { subs: Subscription[
 
   const byId = useMemo(() => new Map(subs.map((s) => [s.id, s])), [subs])
   const { bind, card } = useRenewalHover(byId)
+  // A click opens its subscription: to be confirmed, or edited (SubscriptionPopup).
   const open = (r: MonthRenewal) => {
     const s = byId.get(r.subscription_id)
-    if (!s) return
-    // Due, or the next and soon: to be confirmed (paid early); any other, its subscription.
-    if (canWrite && confirmsOnClick(r, s)) onRenew(s)
-    else onEdit(s)
+    if (s) onOpen(s)
   }
 
   const cur = ledger.currency

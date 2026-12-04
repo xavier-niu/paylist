@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { ChevronDownIcon, ChevronUpIcon, RepeatIcon } from "lucide-react"
 
-import { RenewDialog } from "@/components/subscription-dialogs"
+import { SubscriptionPopup } from "@/components/subscription-dialogs"
 import { dateLabel, money, type Subscription } from "@/lib/api"
 import { t, tn } from "@/lib/i18n"
 import { optionColor, useApp } from "@/lib/state"
@@ -75,7 +75,7 @@ export function RenewalBar({ due }: { due: Subscription[] }) {
           </section>
         </div>
       )}
-      <RenewDialog sub={renewing} onClose={() => setRenewing(null)} onDone={() => {}} />
+      <SubscriptionPopup sub={renewing} view="renew" onClose={() => setRenewing(null)} onDone={() => {}} />
     </>
   )
 }

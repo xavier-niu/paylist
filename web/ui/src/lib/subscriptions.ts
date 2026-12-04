@@ -101,19 +101,6 @@ export function priceLabel(s: Pick<Subscription, "amount" | "currency" | "every"
   return { day: t("{amount} every {n} days", vars), week: t("{amount} every {n} weeks", vars), month: t("{amount} every {n} months", vars), year: t("{amount} every {n} years", vars) }[s.unit]
 }
 
-/** How many days ahead a renewal can be confirmed from the list, the timeline and the calendar: paid early. */
-export const EARLY_DAYS = 7
-
-/** Whether a subscription's next renewal can be confirmed now, paid early: it's running, not yet due, and comes within EARLY_DAYS. */
-export function confirmableEarly(s: Pick<Subscription, "due" | "ended_on" | "next_date">): boolean {
-  return !s.due && !s.ended_on && daysUntil(s.next_date) <= EARLY_DAYS
-}
-
-/** Whether a click on a renewal confirms it: it's due, or it's the subscription's next and can be paid early. */
-export function confirmsOnClick(r: MonthRenewal, s: Subscription): boolean {
-  return r.status === "due" || (r.status === "upcoming" && r.date === s.next_date && confirmableEarly(s))
-}
-
 /** When one started on start renews next: a cycle on from it, the first such day from today, on its day of the month (as the server works it out). */
 export function renewsNextFrom(start: string, every: number, unit: CycleUnit): string {
   const anchor = Number(start.slice(8, 10))
@@ -126,4 +113,12 @@ export function renewsNextFrom(start: string, every: number, unit: CycleUnit): s
 /** Since when it runs, by month: "Since Mar 2021"; "" when that isn't known. */
 export function sinceLabel(s: Pick<Subscription, "started_on">): string {
   return s.started_on ? t("Since {date}", { date: dateLabel(s.started_on, { month: "short", year: "numeric" }) }) : ""
+}
+
+/** How many days ahead a subscription opens to have its renewal confirmed, not to be edited. */
+export const SOON_DAYS = 14
+
+/** Whether a subscription opens to have its renewal confirmed: it's running, and due or renewing within SOON_DAYS. */
+export function opensToRenew(s: Pick<Subscription, "due" | "ended_on" | "next_date">): boolean {
+  return !s.ended_on && (s.due || daysUntil(s.next_date) <= SOON_DAYS)
 }

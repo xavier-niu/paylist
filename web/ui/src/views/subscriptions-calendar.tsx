@@ -7,17 +7,17 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { api, dateLabel, money, shiftMonth, thisMonth, today, type MonthRenewal, type Subscription } from "@/lib/api"
 import { locale, t } from "@/lib/i18n"
 import { useApp } from "@/lib/state"
-import { confirmsOnClick, nameColor, renewalStatus } from "@/lib/subscriptions"
+import { nameColor, renewalStatus } from "@/lib/subscriptions"
 import { cn } from "@/lib/utils"
 import { useRenewalHover } from "@/components/renewal-hover"
 
 // The subscriptions' renewals as a month's calendar: those confirmed (paid
 // or skipped) on the day they were, and those to come on the day they're
-// due, from the months before up to a year ahead. A due one opens to be
-// confirmed; any other, its subscription.
+// due, from the months before up to a year ahead. A click on one opens its
+// subscription, to be confirmed or edited.
 
-export function RenewalCalendar({ subs, onEdit, onRenew }: { subs: Subscription[]; onEdit: (s: Subscription) => void; onRenew: (s: Subscription) => void }) {
-  const { ledger, canWrite, tableVersion } = useApp()
+export function RenewalCalendar({ subs, onOpen }: { subs: Subscription[]; onOpen: (s: Subscription) => void }) {
+  const { ledger, tableVersion } = useApp()
   const [month, setMonth] = useState(thisMonth)
   const [data, setData] = useState<{ month: string; renewals: MonthRenewal[]; paid: number; toCome: number } | null>(null)
   useEffect(() => {
@@ -35,6 +35,11 @@ export function RenewalCalendar({ subs, onEdit, onRenew }: { subs: Subscription[
   const now = today()
   const byId = useMemo(() => new Map(subs.map((s) => [s.id, s])), [subs])
   const { bind, card } = useRenewalHover(byId)
+  // A click opens its subscription: to be confirmed, or edited (SubscriptionPopup).
+  const open = (r: MonthRenewal) => {
+    const s = byId.get(r.subscription_id)
+    if (s) onOpen(s)
+  }
   // The month's days, from the start of its first week to the end of its last.
   const first = `${month}-01`
   const lead = column(first)
@@ -48,13 +53,6 @@ export function RenewalCalendar({ subs, onEdit, onRenew }: { subs: Subscription[
   }, [data, month])
   const ready = data?.month === month
 
-  const open = (r: MonthRenewal) => {
-    const s = byId.get(r.subscription_id)
-    if (!s) return
-    // Due, or the next and soon: to be confirmed (paid early); any other, its subscription.
-    if (canWrite && confirmsOnClick(r, s)) onRenew(s)
-    else onEdit(s)
-  }
   const chip = (r: MonthRenewal, i: number) => (
     <button
       key={`${r.subscription_id}-${i}`}
