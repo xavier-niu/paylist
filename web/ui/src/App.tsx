@@ -509,7 +509,7 @@ export function App() {
           <main className="flex min-h-0 flex-1 flex-col">
             {loc.route === "ledger" && <LedgerView month={ledgerMonth} typeParam={loc.arg2} setMonth={(m) => (location.hash = `#/ledger/${m}`)} />}
             {loc.route === "overview" && <OverviewView />}
-            {loc.route === "subscriptions" && (subsOn ? <SubscriptionsView /> : <SubscriptionsOff owner={ledger.role === "owner"} onOpenSettings={() => setLedgerSettings(ledger.id)} />)}
+            {loc.route === "subscriptions" && (subsOn ? <SubscriptionsView openId={Number(loc.arg) || undefined} /> : <SubscriptionsOff owner={ledger.role === "owner"} onOpenSettings={() => setLedgerSettings(ledger.id)} />)}
             {loc.route === "agent" && <AgentView chatId={loc.arg} />}
             {loc.route === "settings" && <SettingsView />}
           </main>

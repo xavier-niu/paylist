@@ -309,6 +309,33 @@ var migrations = []string{
 	// When a subscription started, as the user said: "" for one added
 	// before, or not known.
 	`ALTER TABLE subscriptions ADD COLUMN started_on TEXT NOT NULL DEFAULT '';`,
+	// Each subscription's history, as an entry's: who did what, through
+	// what, and when. Those added before start with their next step.
+	`CREATE TABLE subscription_events (
+		id              INTEGER PRIMARY KEY,
+		subscription_id INTEGER NOT NULL REFERENCES subscriptions(id) ON DELETE CASCADE,
+		user_id         INTEGER REFERENCES users(id) ON DELETE SET NULL,
+		via             TEXT NOT NULL DEFAULT '',
+		action          TEXT NOT NULL,
+		changes         TEXT NOT NULL DEFAULT '{}',
+		created_at      TEXT NOT NULL
+	);
+	CREATE INDEX subscription_events_subscription ON subscription_events(subscription_id, id);`,
+	// Entries deleted (or refunded in full), kept a while to be brought
+	// back as they were: their id, their history, the renewal that added
+	// them. Keyed by the entry's id.
+	`CREATE TABLE deleted_entries (
+		id         INTEGER PRIMARY KEY,
+		ledger_id  INTEGER NOT NULL REFERENCES ledgers(id) ON DELETE CASCADE,
+		entry      TEXT NOT NULL,
+		events     TEXT NOT NULL DEFAULT '[]',
+		renewal_id INTEGER,
+		reason     TEXT NOT NULL,
+		user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+		via        TEXT NOT NULL DEFAULT '',
+		deleted_at TEXT NOT NULL
+	);
+	CREATE INDEX deleted_entries_at ON deleted_entries(deleted_at);`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

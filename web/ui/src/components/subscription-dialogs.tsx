@@ -4,6 +4,7 @@ import { toast } from "sonner"
 
 import { DatePicker } from "@/components/date-picker"
 import { Segments } from "@/components/segments"
+import { SubscriptionHistory } from "@/components/subscription-history"
 import { parseAmount } from "@/components/entry-dialog"
 import { useConfirm } from "@/components/confirm"
 import { ChoiceSelect, OptionSelect } from "@/components/option-select"
@@ -525,6 +526,8 @@ export function SubscriptionDialog({
             )}
           </div>
         )}
+        {/* Its history: changes, renewals, cancelling and resuming, by whom. */}
+        {sub && <SubscriptionHistory sub={sub} />}
 
         <div className="flex flex-wrap items-center gap-1.5 border-t border-rule px-5 py-3.5">
           {sub && canWrite && (

@@ -300,6 +300,20 @@ func (s *Server) handleRenewals(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rs)
 }
 
+// handleSubscriptionHistory is a subscription's history, oldest first.
+func (s *Server) handleSubscriptionHistory(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "subscription")
+	if !ok {
+		return
+	}
+	h, err := s.opts.Store.SubscriptionHistory(r.Context(), currentLedger(r.Context()).ID, id)
+	if err != nil {
+		s.subscriptionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, h)
+}
+
 // renewed is what confirming, skipping or undoing a renewal did.
 type renewed struct {
 	Renewal      *store.Renewal      `json:"renewal" jsonschema:"the renewal confirmed, skipped or taken back"`

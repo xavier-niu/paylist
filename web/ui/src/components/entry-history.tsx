@@ -1,14 +1,15 @@
 import { useEffect, useState, type ReactNode } from "react"
-import { ChevronRightIcon, HistoryIcon } from "lucide-react"
+import { ChevronRightIcon, HistoryIcon, RepeatIcon } from "lucide-react"
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 
 import { api, money, type Entry, type EntryEvent } from "@/lib/api"
 import { locale, t, tParts } from "@/lib/i18n"
+import { useApp } from "@/lib/state"
 import { cn } from "@/lib/utils"
 
 /** "Nov 25, 10:02", or with the year when it isn't this one. */
-function when(at: string): string {
+export function when(at: string): string {
   const d = new Date(at)
   const sameYear = d.getFullYear() === new Date().getFullYear()
   return d.toLocaleString(locale(), { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }), hour: "2-digit", minute: "2-digit" })
@@ -35,7 +36,7 @@ function value(field: string, v: unknown, currency: string): string {
 }
 
 /** Someone by name, underlined with dots: a click shows their email beside it. Without a name, the email. */
-function Person({ ev }: { ev: EntryEvent }) {
+function Person({ ev }: { ev: Pick<EntryEvent, "by_name" | "by_email" | "by"> }) {
   const [shown, setShown] = useState(false)
   if (!ev.by_name) return <span>{ev.by_email || ev.by || t("Someone")}</span>
   return (
@@ -53,7 +54,7 @@ function Person({ ev }: { ev: EntryEvent }) {
 }
 
 /** Who did it, and through what: "Sam", "Sam, through the agent". */
-function who(ev: EntryEvent): ReactNode {
+export function who(ev: Pick<EntryEvent, "by_name" | "by_email" | "by" | "via">): ReactNode {
   const name = <Person ev={ev} />
   if (ev.via === "agent") return tParts("{name}, through the agent", { name })
   if (ev.via === "mcp") return tParts("{name}, through MCP", { name })
@@ -83,13 +84,33 @@ function useHistory(entry: Entry): EntryEvent[] | null {
  * history was kept starts with when it was created.
  */
 function HistoryList({ entry, events, currency, className }: { entry: Entry; events: EntryEvent[] | null; currency: string; className?: string }) {
+  const { ledger } = useApp()
   const created = events?.some((e) => e.action === "created")
+  // Added by a renewal: which subscription's, opened from here (while the ledger has subscriptions on).
+  const sub = entry.subscription
+  const from = sub && (
+    <span className="flex items-center gap-1 text-ink-2">
+      <RepeatIcon className="size-3 shrink-0" aria-hidden />
+      <span>
+        {tParts("From a renewal of {name}", {
+          name: ledger.subscriptions_off ? (
+            sub.name
+          ) : (
+            <a href={`#/subscriptions/${sub.id}`} className="font-medium text-ink underline decoration-ink/30 underline-offset-2 hover:decoration-ink">
+              {sub.name}
+            </a>
+          ),
+        })}
+      </span>
+    </span>
+  )
   if (!events) return <p className={cn("text-[12.5px] text-muted-foreground", className)}>{t("Loading")}</p>
   return (
     <ol className={cn("grid gap-2.5 text-[12.5px]", className)} aria-label={t("History")}>
       {!created && (
         <li className="grid gap-0.5">
           <span>{t("Created")}</span>
+          {from}
           <span className="text-muted-foreground">{when(entry.created_at)}</span>
         </li>
       )}
@@ -101,10 +122,17 @@ function HistoryList({ entry, events, currency, className }: { entry: Entry; eve
             ? tParts("{who} created it", { who: who(ev) })
             : ev.action === "refunded"
               ? tParts("{who} refunded {amount}", { who: who(ev), amount: amount ? money(Number(amount[0]) - Number(amount[1]), currency) : "" })
-              : tParts("{who} changed it", { who: who(ev) })
+              : ev.action === "deleted"
+                ? tParts("{who} deleted it", { who: who(ev) })
+                : ev.action === "refunded_in_full"
+                  ? tParts("{who} refunded it in full", { who: who(ev) })
+                  : ev.action === "restored"
+                    ? tParts("{who} brought it back", { who: who(ev) })
+                    : tParts("{who} changed it", { who: who(ev) })
         return (
           <li key={ev.id} className="grid gap-0.5">
             <span className="text-ink">{head}</span>
+            {ev.action === "created" && from}
             {ev.action === "created" ? (
               amount && <span className="text-ink-2 tabular-nums">{value("amount", amount[1], currency)}{ev.changes?.orig ? ` · ${value("orig", ev.changes.orig[1], currency)}` : ""}</span>
             ) : (

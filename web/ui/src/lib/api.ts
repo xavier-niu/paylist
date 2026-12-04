@@ -90,12 +90,14 @@ export interface Entry {
   /** Paid in another currency: how much there, and which (amount is the ledger's). */
   orig_amount?: number
   orig_currency?: string
+  /** Added by confirming a subscription's renewal: which one. */
+  subscription?: { id: number; name: string; renewal_id: number; latest: boolean }
 }
 
 /** A step in an entry's history: created, changed, or part refunded; changes holds each field's before and after. */
 export interface EntryEvent {
   id: number
-  action: "created" | "changed" | "refunded"
+  action: "created" | "changed" | "refunded" | "deleted" | "refunded_in_full" | "restored"
   changes?: Record<string, [unknown, unknown]>
   user_id?: number
   /** Their name or email; "" when unknown. */
@@ -106,6 +108,11 @@ export interface EntryEvent {
   /** "" for the app, or "agent", "mcp". */
   via?: string
   at: string
+}
+
+/** A step in a subscription's history: as an entry's, its own actions. */
+export type SubscriptionEvent = Omit<EntryEvent, "action"> & {
+  action: "created" | "changed" | "renewed" | "skipped" | "undone" | "entry_deleted" | "entry_restored" | "cancelled" | "resumed"
 }
 
 /** What a refund did: deleted a purchase, added a negative amount, or found several to pick from. */
@@ -496,9 +503,13 @@ export const api = {
   suggest: (text: string, limit?: number, refunds?: boolean) => request<Suggestion[]>("GET", "/api/entries/suggest" + q({ q: text, limit, refunds: refunds ? 1 : undefined })),
   createEntry: (e: EntryInput) => request<Entry>("POST", "/api/entries", e),
   updateEntry: (id: number, e: EntryInput) => request<Entry>("PUT", `/api/entries/${id}`, e),
+  /** A subscription's history, oldest first: changes, renewals confirmed, skipped and taken back, and the rest. */
+  subscriptionHistory: (id: number) => request<SubscriptionEvent[]>("GET", `/api/subscriptions/${id}/history`),
   /** An entry's history, oldest first. */
   entryHistory: (id: number) => request<EntryEvent[]>("GET", `/api/entries/${id}/history`),
   deleteEntries: (ids: number[]) => request<{ deleted: number }>("POST", "/api/entries/delete", { ids }),
+  /** Brings back entries deleted (or refunded in full) in the last 30 days, as they were: their id, history and renewal. */
+  restoreEntries: (ids: number[]) => request<{ entries: Entry[] }>("POST", "/api/entries/restore", { ids }),
   exportURL: (month: string) => "/api/export.csv" + q({ month, ledger: currentLedger || undefined }),
 
   /** The ledger's subscriptions as they stand today; with a month, its renewals too. */

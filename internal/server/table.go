@@ -162,6 +162,23 @@ func (s *Server) handleDeleteEntries(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": n})
 }
 
+// handleRestoreEntries brings back entries deleted (or refunded in full)
+// in the last 30 days, as they were: what Undo does.
+func (s *Server) handleRestoreEntries(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IDs []int64 `json:"ids"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	back, err := s.opts.Store.RestoreEntries(r.Context(), currentLedger(r.Context()).ID, req.IDs)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, sentence(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entries": back})
+}
+
 // handleExportCSV downloads the entries the filter selects (a month by default).
 func (s *Server) handleExportCSV(w http.ResponseWriter, r *http.Request) {
 	f, month, err := entryFilter(r)

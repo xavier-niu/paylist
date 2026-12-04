@@ -29,7 +29,7 @@ import (
 
 const mcpInstructions = `Paylist is the user's personal spending ledger. Each entry has a name, a type, an amount, a date (YYYY-MM-DD) and the card it was paid with; type and card are choices from lists of options. The ledger is kept month by month. The user may have several ledgers, their own and others shared with them (list_ledgers); every tool takes one by name or id, and without one uses the ledger last open in Paylist. A viewer can only read a ledger. get_profile gives a ledger's currency and today's date.
 
-Read it with list_entries (one month, a date range, a type, a card or a name), get_stats (a month's totals by day, by type and by card, against the usual and the year before, and the months before), list_months (every month with entries) and get_history (who created or changed an entry, and what). Change it with add_entries (several at once), update_entry and delete_entries. list_options shows the types and cards, with when each was last used; manage_option creates, renames, recolors, deletes or reorders them. manage_ledger makes a ledger, or renames, re-currencies, deletes or leaves one, or turns its subscriptions on or off; ledger_people shows who has one, and its owner shares it. channels sets up where the user is sent messages (webhooks, Slack, …); ledger_reports sets which of a ledger's reports (daily, weekly, monthly: a brief note on spending against the usual; and reminders of subscriptions renewing) they get on them, and when, and previews or sends one.
+Read it with list_entries (one month, a date range, a type, a card or a name), get_stats (a month's totals by day, by type and by card, against the usual and the year before, and the months before), list_months (every month with entries) and get_history (who created or changed an entry, and what; or a subscription's history). Change it with add_entries (several at once), update_entry and delete_entries (whose restore brings back entries deleted, or refunded in full, in the last 30 days). list_options shows the types and cards, with when each was last used; manage_option creates, renames, recolors, deletes or reorders them. manage_ledger makes a ledger, or renames, re-currencies, deletes or leaves one, or turns its subscriptions on or off; ledger_people shows who has one, and its owner shares it. channels sets up where the user is sent messages (webhooks, Slack, …); ledger_reports sets which of a ledger's reports (daily, weekly, monthly: a brief note on spending against the usual; and reminders of subscriptions renewing) they get on them, and when, and previews or sends one.
 
 A ledger also keeps subscriptions: what is paid for every so many days, weeks, months or years, with when each renews next. list_subscriptions shows them, what they come to a month, what they're expected to renew for in the months ahead, and with a month, how much of its spending they were, its renewals and how they moved over the year up to it (what they came to a month in each month, and the prices that changed); manage_subscription adds, changes, cancels, resumes or deletes one. A renewal is never recorded by itself: when one comes (due), confirm it with renew_subscription once the user says it was paid (with the date and amount it actually was), skip it, or undo the last. Confirming adds an entry to the ledger, unless it was paid from a balance (an app store's, a wallet's) whose top-up is in the ledger already: then only the renewal is recorded. A monthly one renews on the same day each month, or a shorter month's last day. A renewal's entry is an ordinary entry named after its subscription: when part of it is paid back (by an employer, say), take that off it with refund. (A ledger's owner can turn its subscriptions off, in Paylist or with manage_ledger: then these tools refuse that ledger, and its reminders stop; what it kept stays.)
 
@@ -89,11 +89,14 @@ type mcpUpdateIn struct {
 
 type mcpDeleteIn struct {
 	Ledger string  `json:"ledger,omitempty" jsonschema:"the ledger, by name or id (list_ledgers shows them); the one last open in Paylist when left out"`
-	IDs    []int64 `json:"ids" jsonschema:"the ids of the entries to delete"`
+	IDs    []int64 `json:"ids" jsonschema:"the ids of the entries to delete (or, with restore, to bring back)"`
+	// Bringing back instead.
+	Restore bool `json:"restore,omitempty" jsonschema:"bring back these entries, deleted or refunded in full in the last 30 days, instead of deleting them"`
 }
 
 type mcpDeleteOut struct {
-	Deleted int64 `json:"deleted" jsonschema:"how many entries were deleted"`
+	Deleted  int64         `json:"deleted" jsonschema:"how many entries were deleted"`
+	Restored []store.Entry `json:"restored,omitempty" jsonschema:"with restore: the entries brought back"`
 }
 
 type mcpOptionIn struct {
@@ -141,10 +144,14 @@ type mcpRefundIn struct {
 
 type mcpHistoryIn struct {
 	Ledger string `json:"ledger,omitempty" jsonschema:"the ledger, by name or id (list_ledgers shows them); the one last open in Paylist when left out"`
-	ID     int64  `json:"id" jsonschema:"the entry's id, from list_entries"`
+	ID     int64  `json:"id,omitempty" jsonschema:"the entry's id, from list_entries"`
+	// Instead of id: a subscription's history.
+	Subscription int64 `json:"subscription,omitempty" jsonschema:"instead of id: a subscription's id (from list_subscriptions), for its history"`
 }
 type mcpHistoryOut struct {
 	Events []store.EntryEvent `json:"events"`
+	// Added by confirming a subscription's renewal: which one.
+	Subscription *store.EntrySubscription `json:"subscription,omitempty" jsonschema:"the subscription whose renewal added the entry, when one did"`
 }
 type mcpRateIn struct {
 	From string `json:"from" jsonschema:"the currency to convert from, an ISO code such as USD"`
@@ -319,7 +326,7 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "list_entries",
 		Description: "List entries of the spending ledger, oldest first, with their count and total: one month (the current one by default) " +
-			"or a date range, optionally only one type, one card or names containing a query.",
+			"or a date range, optionally only one type, one card or names containing a query. An entry added by confirming a subscription's renewal has that subscription (id and name).",
 		Annotations: &mcp.ToolAnnotations{Title: "List entries", ReadOnlyHint: true, OpenWorldHint: &no},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in mcpListIn) (*mcp.CallToolResult, mcpListOut, error) {
 		ctx, l, err := ledger(ctx, req, in.Ledger, false)
@@ -425,13 +432,24 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "delete_entries",
-		Description: "Delete entries from the spending ledger by id. This can't be undone.",
+		Name: "delete_entries",
+		Description: "Delete entries from the spending ledger by id. " +
+			"With restore, bring back entries deleted (here, in the app, or by a refund in full) in the last 30 days instead, as they were: the same id, their history (with who deleted them and who brought them back), " +
+			"and the subscription's renewal that added one linked again. " +
+			"An entry a subscription's renewal added (its subscription is set, as list_entries shows) leaves that renewal recorded as paid when deleted: " +
+			"ask the user whether to take the renewal back too, and if so, and it's the latest (latest true), use renew_subscription's undo instead, which deletes the entry with it.",
 		Annotations: &mcp.ToolAnnotations{Title: "Delete entries", DestructiveHint: &yes, IdempotentHint: true, OpenWorldHint: &no},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in mcpDeleteIn) (*mcp.CallToolResult, mcpDeleteOut, error) {
 		ctx, l, err := ledger(ctx, req, in.Ledger, true)
 		if err != nil {
 			return nil, mcpDeleteOut{}, err
+		}
+		if in.Restore {
+			back, err := st.RestoreEntries(ctx, l.ID, in.IDs)
+			if err != nil {
+				return nil, mcpDeleteOut{}, errors.New(sentence(err))
+			}
+			return nil, mcpDeleteOut{Restored: back}, nil
 		}
 		n, err := st.DeleteEntries(ctx, l.ID, in.IDs)
 		if err != nil {
@@ -589,7 +607,10 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 			"is deleted and returned as refunded; if several match, nothing changes and they come back as matches, so call again with " +
 			"the right id (ask the user if unsure); if none match, the refund is added as a negative amount and returned as added. " +
 			"For part of a purchase (50 back on 100), give its id and the amount that came back: the purchase goes down by it and is returned as reduced. " +
-			"With new, the refund is added as its own negative amount whatever matches.",
+			"With new, the refund is added as its own negative amount whatever matches. " +
+			"A purchase refunded in full can be brought back with delete_entries' restore. " +
+			"One a subscription's renewal added (its subscription set) leaves that renewal recorded as paid when refunded in full: ask the user whether to take the renewal back too, " +
+			"and if so, and it's the latest, use renew_subscription's undo instead (the subscription due again, its entry deleted).",
 		Annotations: &mcp.ToolAnnotations{Title: "Refund", DestructiveHint: &yes, OpenWorldHint: &no},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in mcpRefundIn) (*mcp.CallToolResult, store.RefundResult, error) {
 		ctx, l, err := ledger(ctx, req, in.Ledger, true)
@@ -795,19 +816,42 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "get_history",
-		Description: "An entry's history, oldest first: who created it and with what, then each change (every field's before and after, amounts in the ledger's currency) and each part refunded, with who did it, through what (\"\" for the app, \"agent\", \"mcp\") and when.",
+		Name: "get_history",
+		Description: "An entry's history, oldest first: who created it and with what, then each change (every field's before and after, amounts in the ledger's currency) and each part refunded, with who did it, through what (\"\" for the app, \"agent\", \"mcp\") and when; " +
+			"and, for one added by confirming a subscription's renewal, that subscription (its id for manage_subscription). " +
+			"Or, with subscription instead of id, a subscription's history: who added it and with what, each change, each renewal confirmed (renewed: due_date, date and paid, in the ledger's currency), " +
+			"skipped or taken back (undone), each renewal's entry deleted (entry_deleted, the renewal kept), cancelled and resumed; amounts of the subscription itself in its own currency.",
 		Annotations: &mcp.ToolAnnotations{Title: "Get an entry's history", ReadOnlyHint: true, OpenWorldHint: &no},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in mcpHistoryIn) (*mcp.CallToolResult, mcpHistoryOut, error) {
 		ctx, l, err := ledger(ctx, req, in.Ledger, false)
 		if err != nil {
 			return nil, mcpHistoryOut{}, err
 		}
+		if in.Subscription != 0 {
+			if l.SubscriptionsOff {
+				return nil, mcpHistoryOut{}, errSubscriptionsOff(l)
+			}
+			h, err := st.SubscriptionHistory(ctx, l.ID, in.Subscription)
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, mcpHistoryOut{}, fmt.Errorf("there is no subscription %d", in.Subscription)
+			}
+			return nil, mcpHistoryOut{Events: h}, err
+		}
+		if in.ID == 0 {
+			return nil, mcpHistoryOut{}, errors.New("give an entry's id, or a subscription's")
+		}
 		h, err := st.EntryHistory(ctx, l.ID, in.ID)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, mcpHistoryOut{}, fmt.Errorf("there is no entry %d", in.ID)
 		}
-		return nil, mcpHistoryOut{Events: h}, err
+		if err != nil {
+			return nil, mcpHistoryOut{}, err
+		}
+		out := mcpHistoryOut{Events: h}
+		if e, err := st.GetEntry(ctx, l.ID, in.ID); err == nil {
+			out.Subscription = e.Subscription
+		}
+		return nil, out, nil
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{

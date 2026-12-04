@@ -397,6 +397,19 @@ func (s *Store) CreateSubscription(ctx context.Context, ledgerID int64, in Subsc
 		return nil, err
 	}
 	id, _ := res.LastInsertId()
+	// Created with: what it costs, how often, and when it renews next.
+	c := change{}
+	c.add("amount", nil, roundCents(sb.Amount))
+	c.add("currency", nil, sb.Currency)
+	c.add("every", nil, sb.Every)
+	c.add("unit", nil, sb.Unit)
+	c.add("next_date", nil, sb.NextDate)
+	if sb.StartedOn != "" {
+		c.add("started_on", nil, sb.StartedOn)
+	}
+	if err := logSubscription(ctx, tx, id, SubscriptionCreated, c); err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -422,6 +435,17 @@ func (s *Store) UpdateSubscription(ctx context.Context, ledgerID, id int64, in S
 	if _, err := tx.ExecContext(ctx, `UPDATE subscriptions SET name = ?, amount = ?, currency = ?, type = ?, card = ?, every = ?, unit = ?, anchor = ?,
 		next_date = ?, started_on = ?, in_ledger = ?, note = ?, ended_on = ?, updated_at = ? WHERE ledger_id = ? AND id = ?`,
 		sb.Name, cents, sb.Currency, sb.Type, sb.Card, sb.Every, sb.Unit, sb.Anchor, sb.NextDate, sb.StartedOn, sb.InLedger, sb.Note, sb.EndedOn, now(), ledgerID, id); err != nil {
+		return nil, err
+	}
+	// Cancelled or resumed (with what else changed with it), or only changed.
+	action := SubscriptionChanged
+	switch {
+	case was.EndedOn == "" && sb.EndedOn != "":
+		action = SubscriptionCancelled
+	case was.EndedOn != "" && sb.EndedOn == "":
+		action = SubscriptionResumed
+	}
+	if err := logSubscription(ctx, tx, id, action, subscriptionChanges(was, &sb)); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -616,11 +640,25 @@ func (s *Store) Renew(ctx context.Context, ledgerID, id int64, in RenewInput, to
 		next.Format(dateLayout), anchor, subCents, ts, id); err != nil {
 		return nil, nil, err
 	}
-	if err := tx.Commit(); err != nil {
+	rn, err := scanRenewal(tx.QueryRowContext(ctx, `SELECT `+renewalCols+` FROM subscription_renewals r WHERE r.id = ?`, renewalID))
+	if err != nil {
 		return nil, nil, err
 	}
-	rn, err := scanRenewal(s.db.QueryRowContext(ctx, `SELECT `+renewalCols+` FROM subscription_renewals r WHERE r.id = ?`, renewalID))
-	if err != nil {
+	// The renewal: due when, paid when and how much (or skipped); when it
+	// renews next, and what it costs from then on, should that have changed.
+	c := change{}
+	c.add("due_date", nil, rn.DueDate)
+	renewalChange(c, rn)
+	c.add("next_date", sb.NextDate, next.Format(dateLayout))
+	c.add("amount", roundCents(sb.Amount), roundCents(fromCents(subCents)))
+	action := SubscriptionRenewed
+	if in.Skip {
+		action = SubscriptionSkipped
+	}
+	if err := logSubscription(ctx, tx, id, action, c); err != nil {
+		return nil, nil, err
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, nil, err
 	}
 	out, err := s.GetSubscription(ctx, ledgerID, id, today)
@@ -637,7 +675,8 @@ func (s *Store) UndoRenewal(ctx context.Context, ledgerID, id, only int64, today
 		return nil, nil, err
 	}
 	defer tx.Rollback()
-	if _, err := s.getSubscription(ctx, tx, ledgerID, id); err != nil {
+	was, err := s.getSubscription(ctx, tx, ledgerID, id)
+	if err != nil {
 		return nil, nil, err
 	}
 	var latest, prevAmount int64
@@ -666,6 +705,18 @@ func (s *Store) UndoRenewal(ctx context.Context, ledgerID, id, only int64, today
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE subscriptions SET next_date = ?, anchor = ?, amount = ?, updated_at = ? WHERE id = ?`,
 		rn.DueDate, prevAnchor, prevAmount, now(), id); err != nil {
+		return nil, nil, err
+	}
+	// The renewal taken back (its entry with it): due again on its day, at what it cost before.
+	c := change{}
+	c.add("due_date", nil, rn.DueDate)
+	renewalChange(c, rn)
+	c.add("next_date", was.NextDate, rn.DueDate)
+	c.add("amount", roundCents(was.Amount), roundCents(fromCents(prevAmount)))
+	if rn.Skipped {
+		c["skipped"] = []any{true, nil}
+	}
+	if err := logSubscription(ctx, tx, id, SubscriptionUndone, c); err != nil {
 		return nil, nil, err
 	}
 	if err := tx.Commit(); err != nil {

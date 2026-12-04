@@ -34,7 +34,8 @@ const VIEW_KEY = "paylist.subscriptions.view"
  * come and waits to be confirmed, those running by when they renew next,
  * and those cancelled.
  */
-export function SubscriptionsView() {
+/** openId: one to open as it loads (#/subscriptions/{id}, from an entry's history). */
+export function SubscriptionsView({ openId }: { openId?: number }) {
   const { ledger, canWrite, tableVersion, options } = useApp()
   const [list, setList] = useState<SubscriptionList | null>(null)
   // Adding one; and the one open, to be confirmed or edited (as it opens unless said).
@@ -78,6 +79,15 @@ export function SubscriptionsView() {
   }, [load, tableVersion, ledger.id])
 
   const subs = list?.subscriptions ?? []
+  // Asked for by the address: opened once it's loaded, and the address back to the page's own.
+  useEffect(() => {
+    if (!openId || !list) return
+    const s = list.subscriptions.find((x) => x.id === openId)
+    if (s) open(s)
+    // Replaced, not added (Back goes to where the link was), and heard: the id is gone from the route.
+    location.replace("#/subscriptions")
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openId, list])
   const due = subs.filter((s) => s.due)
   const running = subs.filter((s) => !s.due && !s.ended_on)
   const ended = subs.filter((s) => s.ended_on)

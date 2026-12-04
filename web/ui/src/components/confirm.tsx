@@ -15,6 +15,8 @@ import { t } from "@/lib/i18n"
 interface Ask {
   title: string
   body?: ReactNode
+  /** Under the text: a choice to make with it, say. */
+  extra?: ReactNode
   action: string
   /** The button that backs out: "Cancel" unless said otherwise (say, when the action is itself a cancelling). */
   dismiss?: string
@@ -42,6 +44,7 @@ export function useConfirm(): [(a: Ask) => void, ReactNode] {
           <AlertDialogTitle>{pending?.title}</AlertDialogTitle>
           {pending?.body && <AlertDialogDescription>{pending.body}</AlertDialogDescription>}
         </AlertDialogHeader>
+        {pending?.extra}
         <AlertDialogFooter>
           <AlertDialogCancel>{pending?.dismiss ?? t("Cancel")}</AlertDialogCancel>
           <AlertDialogAction

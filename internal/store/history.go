@@ -35,6 +35,11 @@ const (
 	EntryCreated  = "created"
 	EntryChanged  = "changed"
 	EntryRefunded = "refunded" // in part: its amount went down by the refund
+	// Kept in its history once it's brought back: deleted, or refunded in
+	// full (which deletes it), then brought back.
+	EntryDeleted       = "deleted"
+	EntryRefundedFully = "refunded_in_full"
+	EntryRestored      = "restored"
 )
 
 // EntryEvent is one step in an entry's history. Changes holds, for each field

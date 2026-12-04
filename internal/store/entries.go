@@ -34,6 +34,18 @@ type Entry struct {
 	// Paid in another currency: what it was there (Amount is in the ledger's).
 	OrigAmount   *float64 `json:"orig_amount,omitempty"`
 	OrigCurrency string   `json:"orig_currency,omitempty"`
+	// Added by confirming a subscription's renewal: which one.
+	Subscription *EntrySubscription `json:"subscription,omitempty"`
+}
+
+// EntrySubscription is the subscription whose renewal added an entry: and
+// the renewal, and whether it's the subscription's latest, the one that can
+// be taken back (UndoRenewal, which deletes the entry with it).
+type EntrySubscription struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	RenewalID int64  `json:"renewal_id"`
+	Latest    bool   `json:"latest"`
 }
 
 // EntryInput is a new entry, or the fields of one to change (nil: unchanged).
@@ -119,13 +131,19 @@ func cleanEntryName(name string) (string, error) {
 	return name, nil
 }
 
-const entryCols = `id, name, type, amount, date, card, created_at, updated_at, orig_amount, orig_currency`
+const entryCols = `id, name, type, amount, date, card, created_at, updated_at, orig_amount, orig_currency,
+	COALESCE((SELECT r.subscription_id FROM subscription_renewals r WHERE r.entry_id = entries.id LIMIT 1), 0),
+	COALESCE((SELECT sb.name FROM subscription_renewals r JOIN subscriptions sb ON sb.id = r.subscription_id WHERE r.entry_id = entries.id LIMIT 1), ''),
+	COALESCE((SELECT r.id FROM subscription_renewals r WHERE r.entry_id = entries.id LIMIT 1), 0),
+	COALESCE((SELECT r.id = (SELECT MAX(l.id) FROM subscription_renewals l WHERE l.subscription_id = r.subscription_id)
+		FROM subscription_renewals r WHERE r.entry_id = entries.id LIMIT 1), 0)`
 
 func scanEntry(row interface{ Scan(...any) error }) (*Entry, error) {
 	var e Entry
 	var cents int64
 	var orig sql.NullInt64
-	if err := row.Scan(&e.ID, &e.Name, &e.Type, &cents, &e.Date, &e.Card, &e.CreatedAt, &e.UpdatedAt, &orig, &e.OrigCurrency); err != nil {
+	var sub EntrySubscription
+	if err := row.Scan(&e.ID, &e.Name, &e.Type, &cents, &e.Date, &e.Card, &e.CreatedAt, &e.UpdatedAt, &orig, &e.OrigCurrency, &sub.ID, &sub.Name, &sub.RenewalID, &sub.Latest); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -135,6 +153,9 @@ func scanEntry(row interface{ Scan(...any) error }) (*Entry, error) {
 	if orig.Valid && e.OrigCurrency != "" {
 		v := fromCents(orig.Int64)
 		e.OrigAmount = &v
+	}
+	if sub.ID != 0 {
+		e.Subscription = &sub
 	}
 	return &e, nil
 }
@@ -367,16 +388,16 @@ func (s *Store) DeleteEntries(ctx context.Context, ledgerID int64, ids []int64) 
 	if len(ids) > 1000 {
 		return 0, errors.New("delete at most 1000 entries at a time")
 	}
-	ph := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
-	args := []any{ledgerID}
-	for _, id := range ids {
-		args = append(args, id)
-	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM entries WHERE ledger_id = ? AND id IN (`+ph+`)`, args...)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
-	return res.RowsAffected()
+	defer tx.Rollback()
+	n, err := s.deleteEntries(ctx, tx, ledgerID, ids, EntryDeleted)
+	if err != nil {
+		return 0, err
+	}
+	return n, tx.Commit()
 }
 
 // CountEntries reports how many entries the user has.

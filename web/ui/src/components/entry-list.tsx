@@ -1,4 +1,5 @@
 import { Tag } from "@/components/option-select"
+import { RenewalMark } from "@/components/renewal-mark"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Loading, Skeleton } from "@/components/ui/skeleton"
 import { dateLabel, money, type Entry } from "@/lib/api"
@@ -70,7 +71,10 @@ export function EntryList({
                 >
                   {/* On phones the date goes under the name, leaving the name the row's width. */}
                   <span className="grid min-w-0 flex-1 sm:flex sm:items-center sm:gap-3">
-                    <span className="truncate sm:order-2 sm:min-w-0 sm:flex-1">{e.name}</span>
+                    <span className="flex min-w-0 items-center gap-1.5 sm:order-2 sm:flex-1">
+                      <span className="truncate">{e.name}</span>
+                      <RenewalMark entry={e} />
+                    </span>
                     {show.date && <span className="text-[12.5px] text-ink-2 tabular-nums sm:order-1 sm:w-24 sm:shrink-0 sm:text-[13px]">{dateLabel(e.date, { month: "short", day: "numeric", weekday: "short" })}</span>}
                   </span>
                   {show.type && <span className="w-32 shrink-0">{e.type && <Tag name={e.type} color={optionColor(options, "type", e.type)} className="!shadow-none !bg-transparent !px-0 text-[13px] text-ink-2" />}</span>}

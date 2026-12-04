@@ -172,8 +172,19 @@ func TestMCPSubscriptions(t *testing.T) {
 		t.Fatalf("renew: %s %+v", msg, r)
 	}
 	entries, _ := callTool[mcpListOut](t, s, "list_entries", map[string]any{"month": "2026-11"})
-	if entries.Count != 1 || entries.Entries[0].Name != "Netflix" || entries.Entries[0].Card != "Visa" {
+	if entries.Count != 1 || entries.Entries[0].Name != "Netflix" || entries.Entries[0].Card != "Visa" || entries.Entries[0].Subscription == nil || entries.Entries[0].Subscription.ID != nf {
 		t.Errorf("its entry: %+v", entries)
+	}
+	// Its history names the subscription that added it.
+	if h, msg := callTool[mcpHistoryOut](t, s, "get_history", map[string]any{"id": *r.Renewal.EntryID}); msg != "" || h.Subscription == nil || h.Subscription.Name != "Netflix" {
+		t.Errorf("its history: %s %+v", msg, h)
+	}
+	// And the subscription's own: added over MCP, then this renewal.
+	if h, msg := callTool[mcpHistoryOut](t, s, "get_history", map[string]any{"subscription": nf}); msg != "" || len(h.Events) != 2 || h.Events[0].Action != "created" || h.Events[0].Via != "mcp" || h.Events[1].Action != "renewed" {
+		t.Errorf("the subscription's history: %s %+v", msg, h)
+	}
+	if _, msg := callTool[mcpHistoryOut](t, s, "get_history", map[string]any{}); msg == "" {
+		t.Error("history of nothing: no error")
 	}
 	// Spotify, from a balance, in USD on Nov 20 (1 USD = 6.6777 CNY): no entry, 66.78 kept.
 	r, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": sp})
@@ -255,6 +266,9 @@ func TestMCPSubscriptions(t *testing.T) {
 	}
 	if code := status(t, e.do(t, c, "GET", "/api/subscriptions", nil)); code != http.StatusConflict {
 		t.Errorf("the app's list with subscriptions off: %d", code)
+	}
+	if _, msg := callTool[mcpHistoryOut](t, s, "get_history", map[string]any{"subscription": nf}); !strings.Contains(msg, "turned off") {
+		t.Errorf("a subscription's history with subscriptions off: %q", msg)
 	}
 	if _, msg := callTool[mcpManageLedgerOut](t, s, "manage_ledger", map[string]any{"action": "subscriptions", "subscriptions": "maybe"}); msg == "" {
 		t.Error("subscriptions maybe: no error")

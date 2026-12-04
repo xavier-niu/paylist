@@ -19,6 +19,8 @@ func seedDemo(ctx context.Context, st *store.Store, email string) (int, int, err
 	if err != nil {
 		return 0, 0, fmt.Errorf("no account for %s to fill with demo data", email)
 	}
+	// Made by the account, as its histories say.
+	ctx = store.WithActor(ctx, u.ID, "")
 	// The demo data goes into the account's own first ledger.
 	ls, err := st.ListLedgers(ctx, u.ID)
 	if err != nil || len(ls) == 0 {

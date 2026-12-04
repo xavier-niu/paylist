@@ -373,6 +373,17 @@ func TestMCP(t *testing.T) {
 	if del.Deleted != 2 {
 		t.Errorf("deleted %d", del.Deleted)
 	}
+	// Brought back as it was, then deleted again.
+	if back, msg := callTool[mcpDeleteOut](t, s, "delete_entries", map[string]any{"ids": []int64{added.Added[1].ID}, "restore": true}); msg != "" || len(back.Restored) != 1 || back.Restored[0].ID != added.Added[1].ID {
+		t.Errorf("restore: %s %+v", msg, back)
+	}
+	if h, _ := callTool[mcpHistoryOut](t, s, "get_history", map[string]any{"id": added.Added[1].ID}); len(h.Events) < 2 || h.Events[len(h.Events)-2].Action != "deleted" || h.Events[len(h.Events)-1].Action != "restored" {
+		t.Errorf("history of one brought back: %+v", h.Events)
+	}
+	if _, msg := callTool[mcpDeleteOut](t, s, "delete_entries", map[string]any{"ids": []int64{added.Added[1].ID}, "restore": true}); msg == "" {
+		t.Error("brought back one not deleted")
+	}
+	callTool[mcpDeleteOut](t, s, "delete_entries", map[string]any{"ids": []int64{added.Added[1].ID}})
 	// Ledgers: by name, and a viewer can't change one.
 	u, _ := e.st.GetUserByEmail(t.Context(), "mcp@example.com")
 	if _, err := e.st.CreateLedger(t.Context(), u.ID, "Trip", "JPY"); err != nil {

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -319,9 +320,24 @@ func TestRenewEarly(t *testing.T) {
 	if rn.Date != "2026-11-18" || rn.DueDate != "2026-11-20" || sb.NextDate != "2026-12-20" || sb.Due {
 		t.Errorf("paid early: renewal %s (due %s), next %s, due %v", rn.Date, rn.DueDate, sb.NextDate, sb.Due)
 	}
+	// Its entry says which subscription added it; an entry added by hand, none.
+	if rn.EntryID == nil {
+		t.Fatal("no entry")
+	}
+	if e, err := st.GetEntry(ctx, L, *rn.EntryID); err != nil || e.Subscription == nil || e.Subscription.ID != sb.ID || e.Subscription.Name != "Gym" || e.Subscription.RenewalID != rn.ID || !e.Subscription.Latest {
+		t.Errorf("renewal's entry: %v %+v", err, e)
+	}
+	first := *rn.EntryID
+	if es, _ := st.ListEntries(ctx, L, EntryFilter{From: "2026-11-01", To: "2026-11-30"}); len(es) != 1 || es[0].Subscription == nil {
+		t.Errorf("listed: %+v", es)
+	}
 	// And the one after that, paid on its day, a month on again.
 	if _, sb, _ = st.Renew(ctx, L, sb.ID, RenewInput{}, day(t, "2026-12-20")); sb.NextDate != "2027-01-20" {
 		t.Errorf("after: next %s", sb.NextDate)
+	}
+	// The first renewal is no longer the latest: it can't be taken back.
+	if e, _ := st.GetEntry(ctx, L, first); e == nil || e.Subscription == nil || e.Subscription.Latest {
+		t.Errorf("first renewal's entry after another: %+v", e)
 	}
 }
 
@@ -367,5 +383,117 @@ func TestStartedOn(t *testing.T) {
 	// Neither when it started nor when it renews: refused.
 	if _, err := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("x"), Amount: ptr(1.0)}, today); err == nil {
 		t.Error("no date: no error")
+	}
+}
+
+// Every step kept, in order, by whom and through what.
+func TestSubscriptionHistory(t *testing.T) {
+	st, u := newStore(t)
+	L := personal(t, st, u)
+	ctx := WithActor(context.Background(), u.ID, "mcp")
+	today := day(t, "2026-03-01")
+	sb, err := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("Gym"), Amount: ptr(199.0), NextDate: ptr("2026-03-01"), Card: ptr("Visa")}, today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.UpdateSubscription(ctx, L, sb.ID, SubscriptionInput{Amount: ptr(209.0), Note: ptr("price up")}, today)
+	rn, _, _ := st.Renew(ctx, L, sb.ID, RenewInput{Date: ptr("2026-03-02")}, today)
+	st.Renew(ctx, L, sb.ID, RenewInput{Skip: true}, today)
+	st.UndoRenewal(ctx, L, sb.ID, 0, today)
+	st.DeleteEntries(ctx, L, []int64{*rn.EntryID})
+	st.UpdateSubscription(ctx, L, sb.ID, SubscriptionInput{EndedOn: ptr("2026-03-05")}, today)
+	st.UpdateSubscription(ctx, L, sb.ID, SubscriptionInput{EndedOn: ptr(""), NextDate: ptr("2026-05-01")}, today)
+
+	h, err := st.SubscriptionHistory(ctx, L, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, ev := range h {
+		got = append(got, ev.Action)
+	}
+	want := "created changed renewed skipped undone entry_deleted cancelled resumed"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("actions: %v, want %s", got, want)
+	}
+	if h[0].Via != "mcp" || h[0].UserID != u.ID || h[0].Changes["amount"][1] != 199.0 {
+		t.Errorf("created: %+v", h[0])
+	}
+	if a := h[1].Changes["amount"]; len(a) != 2 || a[0] != 199.0 || a[1] != 209.0 || h[1].Changes["note"] == nil {
+		t.Errorf("changed: %+v", h[1].Changes)
+	}
+	if c := h[2].Changes; c["date"][1] != "2026-03-02" || c["paid"][1] != 209.0 || c["next_date"][0] != "2026-03-01" || c["next_date"][1] != "2026-04-01" {
+		t.Errorf("renewed: %+v", c)
+	}
+	if c := h[4].Changes; c["next_date"][1] != "2026-04-01" || c["skipped"] == nil {
+		t.Errorf("undone (the skip): %+v", c)
+	}
+	if c := h[5].Changes; c["date"][0] != "2026-03-02" || c["due_date"][1] != "2026-03-01" {
+		t.Errorf("entry deleted: %+v", c)
+	}
+	if c := h[7].Changes; c["ended_on"][0] != "2026-03-05" || c["next_date"][1] != "2026-05-01" {
+		t.Errorf("resumed: %+v", c)
+	}
+	// Its history goes with it.
+	if err := st.DeleteSubscription(ctx, L, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SubscriptionHistory(ctx, L, sb.ID); err == nil {
+		t.Error("history of one deleted: no error")
+	}
+}
+
+// A renewal's entry refunded in full, then brought back: the same entry,
+// its history going on, linked to the renewal again.
+func TestRestoreRenewalEntry(t *testing.T) {
+	st, u := newStore(t)
+	L := personal(t, st, u)
+	ctx := WithActor(context.Background(), u.ID, "")
+	today := day(t, "2026-03-01")
+	sb, _ := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("Gym"), Amount: ptr(199.0), NextDate: ptr("2026-03-01")}, today)
+	rn, _, err := st.Renew(ctx, L, sb.ID, RenewInput{}, today)
+	if err != nil || rn.EntryID == nil {
+		t.Fatal(err, rn)
+	}
+	id := *rn.EntryID
+	if _, err := st.UpdateEntry(ctx, L, id, EntryInput{Card: ptr("Visa")}); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := st.Refund(ctx, L, RefundInput{ID: id}, today); err != nil || res.Refunded == nil {
+		t.Fatal(err, res)
+	}
+	if _, err := st.GetEntry(ctx, L, id); err == nil {
+		t.Fatal("refunded in full, still there")
+	}
+	back, err := st.RestoreEntries(ctx, L, []int64{id})
+	if err != nil || len(back) != 1 {
+		t.Fatal(err, back)
+	}
+	e := back[0]
+	if e.ID != id || e.Card != "Visa" || e.Amount != 199 || e.Subscription == nil || e.Subscription.RenewalID != rn.ID || !e.Subscription.Latest {
+		t.Errorf("brought back: %+v %+v", e, e.Subscription)
+	}
+	h, _ := st.EntryHistory(ctx, L, id)
+	var acts []string
+	for _, ev := range h {
+		acts = append(acts, ev.Action)
+	}
+	if strings.Join(acts, " ") != "created changed refunded_in_full restored" {
+		t.Errorf("its history: %v", acts)
+	}
+	sh, _ := st.SubscriptionHistory(ctx, L, sb.ID)
+	if n := len(sh); n < 2 || sh[n-2].Action != "entry_deleted" || sh[n-2].Changes["refunded"] == nil || sh[n-1].Action != "entry_restored" {
+		t.Errorf("the subscription's history: %+v", sh)
+	}
+	// Once only.
+	if _, err := st.RestoreEntries(ctx, L, []int64{id}); err == nil {
+		t.Error("brought back twice")
+	}
+	// Its id taken meanwhile: back under another.
+	st.DeleteEntries(ctx, L, []int64{id})
+	taken, _ := st.CreateEntries(ctx, L, []EntryInput{{Name: ptr("Lunch"), Amount: ptr(30.0), Date: ptr("2026-03-02")}})
+	back, err = st.RestoreEntries(ctx, L, []int64{id})
+	if err != nil || len(back) != 1 || back[0].ID == taken[0].ID || back[0].Subscription == nil {
+		t.Errorf("id taken: %v %+v (taken %d)", err, back, taken[0].ID)
 	}
 }

@@ -115,7 +115,15 @@ func (s *Store) Refund(ctx context.Context, ledgerID int64, in RefundInput, toda
 				return s.refundPart(ctx, ledgerID, e, cost-back, in)
 			}
 		}
-		if _, err := s.DeleteEntries(ctx, ledgerID, []int64{e.ID}); err != nil {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return nil, err
+		}
+		defer tx.Rollback()
+		if _, err := s.deleteEntries(ctx, tx, ledgerID, []int64{e.ID}, EntryRefundedFully); err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(); err != nil {
 			return nil, err
 		}
 		return &RefundResult{Refunded: e}, nil

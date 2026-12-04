@@ -5,6 +5,8 @@ import { toast } from "sonner"
 import { useConfirm } from "@/components/confirm"
 import { DatePicker } from "@/components/date-picker"
 import { parseAmount } from "@/components/entry-dialog"
+import { RenewalMark } from "@/components/renewal-mark"
+import { askDeleteEntries, renewalChoice, toastDeleted } from "@/components/delete-entries"
 import { HistoryButton } from "@/components/entry-history"
 import { FilterLine, isActive, newFilter, passes, SortLine, ToolbarToggle, type Filter } from "@/components/ledger-filters"
 import { MonthHeading } from "@/components/month-picker"
@@ -212,10 +214,27 @@ export function LedgerView({ month, setMonth, typeParam = "" }: { month: string;
     }
   }
 
+  // Deleted, with Undo: brought back as they were, the table reloaded.
   const remove = (ids: number[]) => {
+    // Some added by renewals: asked whether to take those back too.
+    const list = (entries ?? []).filter((e) => ids.includes(e.id))
+    if (list.some((e) => e.subscription)) {
+      return askDeleteEntries(
+        ask,
+        list,
+        (tookBack) => {
+          setEntries((l) => (l ?? []).filter((e) => !ids.includes(e.id)))
+          setSelected(new Set())
+          void reloadOptions()
+          loadStats()
+          // The subscriptions changed too: what waits to be confirmed, and the rest.
+          if (tookBack) bumpTable()
+        },
+        bumpTable,
+      )
+    }
     ask({
       title: tn(ids.length, "Delete this entry?", "Delete {n} entries?"),
-      body: t("Deleted entries can't be brought back."),
       action: t("Delete"),
       run: async () => {
         try {
@@ -224,6 +243,7 @@ export function LedgerView({ month, setMonth, typeParam = "" }: { month: string;
           setSelected(new Set())
           void reloadOptions()
           loadStats()
+          toastDeleted(list, bumpTable)
         } catch (e) {
           toast.error((e as Error).message)
         }
@@ -241,22 +261,29 @@ export function LedgerView({ month, setMonth, typeParam = "" }: { month: string;
       setSelected(new Set())
       return
     }
+    const r = renewalChoice(list)
     ask({
       title: tn(list.length, "Refund this purchase?", "Refund {n} purchases?"),
-      body: t("They're refunded in full, and leave the ledger."),
+      body:
+        r.linked === 0
+          ? t("They're refunded in full, and leave the ledger.")
+          : tn(r.linked, "They're refunded in full, and leave the ledger. One was added by confirming a subscription's renewal.", "They're refunded in full, and leave the ledger. {n} were added by confirming a subscription's renewal."),
+      extra: r.extra,
       action: t("Refund"),
       tone: "default",
       run: async () => {
         const done: Entry[] = []
+        let gone = new Set<number>()
         try {
-          for (const e of list) {
+          gone = await r.takeBack()
+          for (const e of list.filter((e) => !gone.has(e.id))) {
             const res = await api.refund({ id: e.id })
             if (res.refunded) done.push(res.refunded)
           }
         } catch (err) {
           toast.error((err as Error).message)
         }
-        setEntries((l) => (l ?? []).filter((e) => !done.some((d) => d.id === e.id)))
+        setEntries((l) => (l ?? []).filter((e) => !gone.has(e.id) && !done.some((d) => d.id === e.id)))
         setSelected(new Set())
         bumpTable()
         loadStats()
@@ -264,12 +291,13 @@ export function LedgerView({ month, setMonth, typeParam = "" }: { month: string;
           toast.success(tn(done.length, "Refunded {n} purchase.", "Refunded {n} purchases."), {
             action: {
               label: t("Undo"),
+              // The same entries back: their history, and the renewals that added them.
               onClick: () => {
-                Promise.all(done.map(({ name, type, amount, date, card, orig_amount, orig_currency }) => api.createEntry({ name, type, amount, date, card, orig_amount, orig_currency })))
-                  .then(bumpTable, (err) => toast.error((err as Error).message))
+                api.restoreEntries(done.map((d) => d.id)).then(bumpTable, (err) => toast.error((err as Error).message))
               },
             },
           })
+        if (gone.size > 0) toast.success(tn(gone.size, "Refunded, and took back the renewal: it's to be confirmed again.", "Refunded, and took back {n} renewals: they're to be confirmed again."))
       },
     })
   }
@@ -493,7 +521,9 @@ export function LedgerView({ month, setMonth, typeParam = "" }: { month: string;
                   <td />
                   <td className="pl-3 font-medium">
                     <span className="flex items-center gap-1">
-                      <span className="min-w-0 flex-1 truncate">{e.name}</span>
+                      <span className="min-w-0 truncate">{e.name}</span>
+                      <RenewalMark entry={e} />
+                      <span className="flex-1" />
                       <HistoryButton entry={e} currency={currency} />
                     </span>
                   </td>
@@ -534,6 +564,7 @@ export function LedgerView({ month, setMonth, typeParam = "" }: { month: string;
                     <span className="min-w-0 flex-1">
                       <TextCell label={t("Name")} className="font-medium" value={e.name} onSave={(name) => update(e, { name })} />
                     </span>
+                    <RenewalMark entry={e} className="mx-1" />
                     <HistoryButton entry={e} currency={currency} />
                   </span>
                 </td>
@@ -626,7 +657,10 @@ export function LedgerView({ month, setMonth, typeParam = "" }: { month: string;
               {(i === 0 || shown[i - 1].date !== e.date) && <div className="pt-3 pb-1 text-[12px] text-ink-2">{dateLabel(e.date)}</div>}
               <button type="button" disabled={!canWrite} onClick={() => editEntry(e)} className="flex w-full items-center gap-3 border-b border-rule py-2.5 text-left enabled:active:bg-wash">
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[15px] font-medium">{e.name}</span>
+                  <span className="flex items-center gap-1.5 text-[15px] font-medium">
+                    <span className="truncate">{e.name}</span>
+                    <RenewalMark entry={e} />
+                  </span>
                   <span className="mt-1 flex flex-wrap gap-1.5">
                     {e.type && <Tag name={e.type} color={optionColor(options, "type", e.type)} />}
                     {e.card && <Tag name={e.card} color={optionColor(options, "card", e.card)} />}

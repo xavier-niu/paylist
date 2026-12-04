@@ -1,0 +1,157 @@
+import { useEffect, useState, type ReactNode } from "react"
+import { ChevronRightIcon } from "lucide-react"
+
+import { when, who } from "@/components/entry-history"
+import { api, dateLabel, money, type Subscription, type SubscriptionEvent } from "@/lib/api"
+import { t, tParts } from "@/lib/i18n"
+import { useApp } from "@/lib/state"
+import { cycleLabel } from "@/lib/subscriptions"
+import { cn } from "@/lib/utils"
+
+// A subscription's history, as an entry's: who added it and who changed
+// what, each renewal confirmed, skipped or taken back, each renewal's entry
+// deleted, and its cancelling and resuming; through what, and when.
+
+const FIELDS: Record<string, () => string> = {
+  name: () => t("Name"),
+  amount: () => t("Amount"),
+  currency: () => t("Currency"),
+  type: () => t("Type"),
+  card: () => t("Card"),
+  every: () => t("Renews every"),
+  unit: () => t("Unit"),
+  next_date: () => t("Renews next"),
+  started_on: () => t("Started on"),
+  in_ledger: () => t("Into the ledger"),
+  note: () => t("Note"),
+  ended_on: () => t("Cancelled on"),
+}
+const DATES = new Set(["next_date", "started_on", "ended_on", "date", "due_date"])
+
+/** A value as read: the subscription's amounts in its currency, dates as dates, yes and no, nothing as —. */
+function value(field: string, v: unknown, cur: string): string {
+  if (v === null || v === undefined || v === "") return "—"
+  if (field === "amount" && typeof v === "number") return money(v, cur)
+  if (typeof v === "boolean") return v ? t("Yes") : t("No")
+  if (DATES.has(field) && typeof v === "string") return dateLabel(v)
+  return String(v)
+}
+
+/** Its history folded under the form: opened, it loads, and again when the subscription changes. */
+export function SubscriptionHistory({ sub }: { sub: Subscription }) {
+  const { ledger } = useApp()
+  const [open, setOpen] = useState(false)
+  const [events, setEvents] = useState<SubscriptionEvent[] | null>(null)
+  useEffect(() => {
+    if (!open) return
+    setEvents(null)
+    let live = true
+    api
+      .subscriptionHistory(sub.id)
+      .then((h) => live && setEvents(h))
+      .catch(() => live && setEvents([]))
+    return () => {
+      live = false
+    }
+  }, [open, sub.id, sub.updated_at])
+
+  const cur = sub.currency
+  const paid = (c: SubscriptionEvent["changes"]) => {
+    const amount = c?.paid?.[1] ?? c?.paid?.[0]
+    const date = c?.date?.[1] ?? c?.date?.[0]
+    const orig = (c?.orig?.[1] as string | undefined)?.split(" ")
+    if (amount == null) return null
+    return t("Paid {amount} on {date}", {
+      amount: money(Number(amount), ledger.currency) + (orig ? ` (${money(Number(orig[0]), orig[1])})` : ""),
+      date: date ? dateLabel(String(date)) : "—",
+    })
+  }
+  const step = (ev: SubscriptionEvent): { head: ReactNode; lines: ReactNode[] } => {
+    const c = ev.changes ?? {}
+    const due = c.due_date ? dateLabel(String(c.due_date[1] ?? c.due_date[0])) : ""
+    // The fields that changed, from what to what (but those the step's words already say).
+    const changed = (skip: string[]) =>
+      Object.entries(c)
+        .filter(([f]) => !skip.includes(f))
+        .map(([f, [before, after]]) => `${FIELDS[f]?.() ?? f}: ${value(f, before, cur)} → ${value(f, after, cur)}`)
+    switch (ev.action) {
+      case "created":
+        return {
+          head: tParts("{who} added it", { who: who(ev) }),
+          lines: [
+            [
+              c.amount && value("amount", c.amount[1], String(c.currency?.[1] ?? cur)),
+              c.every && c.unit && cycleLabel({ every: Number(c.every[1]), unit: c.unit[1] as Subscription["unit"], next_date: String(c.next_date?.[1] ?? sub.next_date), anchor_day: 0 }),
+              c.next_date && t("renews next {date}", { date: dateLabel(String(c.next_date[1])) }),
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            c.started_on && t("Started on {date}", { date: dateLabel(String(c.started_on[1])) }),
+          ],
+        }
+      case "renewed":
+        return { head: tParts("{who} confirmed the renewal due {date}", { who: who(ev), date: due }), lines: [paid(c), ...changed(["due_date", "date", "paid", "orig"])] }
+      case "skipped":
+        return { head: tParts("{who} skipped the renewal due {date}", { who: who(ev), date: due }), lines: changed(["due_date"]) }
+      case "undone":
+        return {
+          head: tParts("{who} took back the renewal due {date}", { who: who(ev), date: due }),
+          lines: [c.skipped ? t("It had been skipped.") : paid(c), ...changed(["due_date", "date", "paid", "orig", "skipped"])],
+        }
+      case "entry_deleted":
+        return {
+          head: c.refunded
+            ? tParts("{who} refunded the entry of the renewal due {date} in full", { who: who(ev), date: due })
+            : tParts("{who} deleted the entry of the renewal due {date}", { who: who(ev), date: due }),
+          lines: [paid(c), t("The renewal stays recorded as paid.")],
+        }
+      case "entry_restored":
+        return { head: tParts("{who} brought back the entry of the renewal due {date}", { who: who(ev), date: due }), lines: [paid(c)] }
+      case "cancelled":
+        return { head: tParts("{who} cancelled it", { who: who(ev) }), lines: changed([]) }
+      case "resumed":
+        return { head: tParts("{who} resumed it", { who: who(ev) }), lines: changed(["ended_on"]) }
+      default:
+        return { head: tParts("{who} changed it", { who: who(ev) }), lines: changed([]) }
+    }
+  }
+
+  const added = events?.some((e) => e.action === "created")
+  return (
+    <div className="border-t border-rule px-5 pt-2.5 pb-3">
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex items-center gap-1 rounded-md px-2 text-[12.5px] text-ink-2 hover:text-ink">
+        <ChevronRightIcon className={cn("size-3.5 transition-transform", open && "rotate-90")} />
+        {t("History")}
+        {events && <span className="text-muted-foreground tabular-nums">· {events.length + (added ? 0 : 1)}</span>}
+      </button>
+      {open &&
+        (!events ? (
+          <p className="mt-2 px-2 text-[12.5px] text-muted-foreground">{t("Loading")}</p>
+        ) : (
+          <ol className="mt-2 grid max-h-64 gap-2.5 overflow-y-auto px-2 text-[12.5px]" aria-label={t("History")}>
+            {/* From before its history was kept: when it was added. */}
+            {!added && (
+              <li className="grid gap-0.5">
+                <span>{t("Added")}</span>
+                <span className="text-muted-foreground">{when(sub.created_at)}</span>
+              </li>
+            )}
+            {events.map((ev) => {
+              const { head, lines } = step(ev)
+              return (
+                <li key={ev.id} className="grid gap-0.5">
+                  <span className="text-ink">{head}</span>
+                  {lines.filter(Boolean).map((l, i) => (
+                    <span key={i} className="text-ink-2 tabular-nums">
+                      {l}
+                    </span>
+                  ))}
+                  <span className="text-muted-foreground">{when(ev.at)}</span>
+                </li>
+              )
+            })}
+          </ol>
+        ))}
+    </div>
+  )
+}
