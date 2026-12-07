@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/xavier-niu/paylist/internal/provider"
 	"github.com/xavier-niu/paylist/internal/store"
 )
 
@@ -178,8 +181,9 @@ func TestReports(t *testing.T) {
 }
 
 // With an AI model chosen, it adds a suggestion after the note, having
-// looked into the ledger with the tools that only read it; when it fails,
-// or AI is off, the note goes alone.
+// looked into the ledger with the tools that only read it. A step the
+// provider fails is tried again; when it keeps failing, the report says why
+// there's no suggestion. With AI off, the note goes alone.
 func TestReportByModel(t *testing.T) {
 	e := newEnv(t)
 	s := New(Options{Store: e.st, PublicURL: "https://pay.example.com/"})
@@ -188,9 +192,13 @@ func TestReportByModel(t *testing.T) {
 	addSpending(t, e.st, ls[0].ID)
 	today := time.Date(2026, 11, 25, 9, 0, 0, 0, time.UTC)
 
+	waits := retryWaits
+	retryWaits = []time.Duration{time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { retryWaits = waits })
+
 	var mu sync.Mutex
 	var asked []string
-	fail := false
+	fail := 0 // the requests still to fail; below 0, all of them
 	send := func(w http.ResponseWriter, delta map[string]any, finish string) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		c, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": delta}}})
@@ -202,7 +210,10 @@ func TestReportByModel(t *testing.T) {
 		b, _ := io.ReadAll(r.Body)
 		mu.Lock()
 		asked = append(asked, string(b))
-		failing := fail
+		failing := fail != 0
+		if fail > 0 {
+			fail--
+		}
 		mu.Unlock()
 		switch {
 		case failing:
@@ -246,7 +257,17 @@ func TestReportByModel(t *testing.T) {
 	if !strings.Contains(asked[1], "Taxi") || !strings.Contains(asked[1], "Train") {
 		t.Errorf("the entries didn't reach the model: %s", asked[1])
 	}
-	fail = true
+	// The provider down for a moment: tried again.
+	asked, fail = nil, 2
+	mu.Unlock()
+	if rep, _ = s.buildReport(t.Context(), u, &ls[0], store.ReportDaily, "zh", true, today); rep.Suggestion != want || rep.SuggestionError != "" {
+		t.Errorf("after the provider failed twice: %+v", rep)
+	}
+	mu.Lock()
+	if len(asked) != 4 {
+		t.Errorf("asked the model %d times, want 4", len(asked))
+	}
+	fail = -1
 	mu.Unlock()
 	if rep, _ = s.buildReport(t.Context(), u, &ls[0], store.ReportDaily, "zh", false, today); rep.Suggestion != "" || strings.Contains(rep.Text, "✨") || strings.Contains(rep.Text, "继续提问") {
 		t.Errorf("with AI off: %+v", rep)
@@ -254,8 +275,9 @@ func TestReportByModel(t *testing.T) {
 	if !s.aiReady(t.Context(), u.ID) {
 		t.Error("a model, not ready")
 	}
-	if rep, _ = s.buildReport(t.Context(), u, &ls[0], store.ReportDaily, "zh", true, today); rep.Suggestion != "" || !strings.HasPrefix(rep.Text, "昨天（11月24日 周二）\n  合计 ¥100.00") || strings.Contains(rep.Text, "✨") ||
-		!strings.HasSuffix(rep.Text, "\n\n继续提问：https://pay.example.com/#/agent") {
+	why := "这次没有建议：连不上 AI 服务商，或它出了问题，可能暂时宕机了。"
+	if rep, _ = s.buildReport(t.Context(), u, &ls[0], store.ReportDaily, "zh", true, today); rep.Suggestion != "" || rep.SuggestionError != why || !strings.HasPrefix(rep.Text, "昨天（11月24日 周二）\n  合计 ¥100.00") ||
+		!strings.HasSuffix(rep.Text, "\n\n✨ AI 建议\n"+why+"\n\n继续提问：https://pay.example.com/#/agent") {
 		t.Errorf("the model failing (the link stays): %+v", rep)
 	}
 }
@@ -685,5 +707,23 @@ func TestRenewalReminders(t *testing.T) {
 	s.sendDueReports(t.Context(), day1.AddDate(0, 0, 2))
 	if n := len(h.bodies()); n != 1 {
 		t.Errorf("sent with subscriptions off: %d", n)
+	}
+}
+
+// Why a report has no suggestion, by how the model failed.
+func TestSuggestFailure(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{&provider.Error{Msg: "Could not reach the provider.", Status: http.StatusBadGateway}, "couldn't be reached"},
+		{&provider.Error{Status: http.StatusTooManyRequests}, "limiting requests"},
+		{&provider.Error{Status: http.StatusUnauthorized}, "API key"},
+		{fmt.Errorf("step: %w", context.DeadlineExceeded), "too long"},
+		{errNoSuggestion, "ran into an error"},
+	} {
+		if got := suggestFailure("en", c.err); !strings.Contains(got, c.want) {
+			t.Errorf("%v: %q", c.err, got)
+		}
 	}
 }

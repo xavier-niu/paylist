@@ -286,7 +286,7 @@ type mcpReportsIn struct {
 type mcpReportsOut struct {
 	Ledger  string          `json:"ledger"`
 	Reports store.Reports   `json:"reports" jsonschema:"which reports the user gets of the ledger, at what time (HH:MM) in which time zone (empty: the server's), in which language (empty: the account's), with a suggestion by their AI model or not (only when ai_ready: they have one), on which channels; and whether reminders of renewals come, renewal_days before"`
-	Report  *report         `json:"report,omitempty" jsonschema:"preview or send: the report: its title, its text (the note, and the AI suggestion when there is one) and its figures"`
+	Report  *report         `json:"report,omitempty" jsonschema:"preview or send: the report: its title, its text (the note, and the AI suggestion when there is one) and its figures; suggestion_error, when the AI model failed to write the suggestion (the provider down after a few tries, the key turned down…), says why, as the text does"`
 	Sent    []store.Channel `json:"sent_to,omitempty" jsonschema:"send: the channels it went to, each saying why if it failed"`
 }
 

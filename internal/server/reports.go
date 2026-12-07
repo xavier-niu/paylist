@@ -3,8 +3,11 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"math"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,6 +33,10 @@ const (
 	reportTime = 3 * time.Minute // for the AI suggestion, tools and all
 )
 
+// retryWaits are the waits before each try again of a step of the AI
+// suggestion that failed on the provider's side.
+var retryWaits = []time.Duration{10 * time.Second, 30 * time.Second}
+
 // report is one report on one ledger.
 type report struct {
 	Period string `json:"period"` // daily, weekly, monthly; renewals for a reminder; test for a test message
@@ -39,8 +46,11 @@ type report struct {
 	Title  string `json:"title"`
 	Text   string `json:"text"` // the note, and the suggestion after it (a webhook's JSON has the title first)
 	// Suggestion is the user's AI model's suggestion ("" without one).
-	Suggestion string        `json:"suggestion,omitempty"`
-	Figures    *reportLedger `json:"figures,omitempty"`
+	Suggestion string `json:"suggestion,omitempty"`
+	// SuggestionError says why there's no suggestion when the model failed
+	// to write it (the text says so too).
+	SuggestionError string        `json:"suggestion_error,omitempty"`
+	Figures         *reportLedger `json:"figures,omitempty"`
 	// Renewals: a reminder's subscriptions.
 	Renewals *renewalFigures `json:"renewals,omitempty"`
 }
@@ -247,8 +257,13 @@ func (s *Server) buildReport(ctx context.Context, u *store.User, l *store.Ledger
 	rep.Title = reportTitle(l.Name, lang)
 	rep.Text = writeReport(rep, lang)
 	if ai && s.aiReady(ctx, u.ID) {
-		if rep.Suggestion = s.suggest(ctx, u, l, rep, lang); rep.Suggestion != "" {
-			rep.Text += "\n\n" + tr(lang, "✨ AI suggestion", "✨ AI 建议") + "\n" + rep.Suggestion
+		suggestion, err := s.suggest(ctx, u, l, rep, lang)
+		if err != nil {
+			s.opts.Logger.Warn("report: the model failed; sending it without a suggestion", "user", u.ID, "err", err)
+			rep.SuggestionError = suggestFailure(lang, err)
+			rep.Text += "\n\n" + tr(lang, "✨ AI suggestion", "✨ AI 建议") + "\n" + rep.SuggestionError
+		} else if rep.Suggestion = suggestion; suggestion != "" {
+			rep.Text += "\n\n" + tr(lang, "✨ AI suggestion", "✨ AI 建议") + "\n" + suggestion
 		}
 		// Where to ask the agent about it.
 		if base := s.linkBase(ctx); base != "" {
@@ -640,18 +655,18 @@ func suggestPrompt(period, lang string) string {
 
 // suggest has the user's AI model suggest what to do about a ledger's
 // report, looking into the ledger with the MCP tools that read it; "" when
-// they have no model (or only the demo one) or it fails.
-func (s *Server) suggest(ctx context.Context, u *store.User, l *store.Ledger, rep *report, lang string) string {
+// they have no model (or only the demo one), and an error when it fails. A
+// step that fails on the provider's side is tried again (retrying).
+func (s *Server) suggest(ctx context.Context, u *store.User, l *store.Ledger, rep *report, lang string) (string, error) {
 	client, cfg, err := s.providerClientFor(ctx, u.ID)
 	if err != nil || cfg.Kind == "fake" {
-		return ""
+		return "", nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, reportTime)
 	defer cancel()
 	session, closeSession, err := s.mcpSession(ctx, u, l, true)
 	if err != nil {
-		s.opts.Logger.Warn("report: no tools for the suggestion", "user", u.ID, "err", err)
-		return ""
+		return "", fmt.Errorf("no tools for the suggestion: %w", err)
 	}
 	defer closeSession()
 	f := reportFacts(rep)
@@ -659,18 +674,64 @@ func (s *Server) suggest(ctx context.Context, u *store.User, l *store.Ledger, re
 	f["today"] = time.Now().Format("2006-01-02")
 	facts, _ := json.Marshal(f)
 	system := suggestPrompt(rep.Period, lang)
+	client = retrying{client, s.opts.Logger.With("user", u.ID)}
 	history, err := agent.Run(ctx, client, session, system, []provider.Message{{Role: "user", Text: string(facts)}}, func(agent.Event) error { return nil }, nil)
 	if err != nil {
-		s.opts.Logger.Warn("report: the model failed; sending it without a suggestion", "user", u.ID, "err", err)
-		return ""
+		return "", err
 	}
 	// The answer: the model's last message, when it ended with words.
 	last := history[len(history)-1]
-	if last.Role != "assistant" || len(last.ToolCalls) > 0 {
-		return ""
+	text := strings.Join(strings.Fields(last.Text), " ")
+	if last.Role != "assistant" || len(last.ToolCalls) > 0 || text == "" {
+		return "", errNoSuggestion
 	}
 	// Its length is the model's to judge; this only stops a runaway.
-	return cut(strings.Join(strings.Fields(last.Text), " "), 4000)
+	return cut(text, 4000), nil
+}
+
+var errNoSuggestion = errors.New("the model ended without writing the suggestion")
+
+// retrying is a model client that tries a step again, after each of
+// retryWaits, when the provider can't be reached, fails on its side or
+// limits requests: a report goes out unattended, and a passing outage
+// shouldn't cost it its suggestion.
+type retrying struct {
+	provider.Client
+	log *slog.Logger
+}
+
+func (c retrying) Step(ctx context.Context, system string, history []provider.Message, tools []provider.Tool, onText func(string) error) (provider.Message, provider.Stop, error) {
+	for i := 0; ; i++ {
+		msg, stop, err := c.Client.Step(ctx, system, history, tools, onText)
+		var pe *provider.Error
+		if err == nil || i == len(retryWaits) || !errors.As(err, &pe) || (pe.Status != http.StatusBadGateway && pe.Status != http.StatusTooManyRequests) {
+			return msg, stop, err
+		}
+		c.log.Info("report: the model failed; trying again", "in", retryWaits[i], "err", err)
+		select {
+		case <-ctx.Done():
+			return msg, stop, err
+		case <-time.After(retryWaits[i]):
+		}
+	}
+}
+
+// suggestFailure says in a report why it has no suggestion.
+func suggestFailure(lang string, err error) string {
+	var pe *provider.Error
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return tr(lang, "No suggestion this time: your AI model took too long to answer.", "这次没有建议：AI 模型太久没有回应。")
+	case errors.As(err, &pe) && pe.Status == http.StatusBadGateway:
+		return tr(lang, "No suggestion this time: your AI provider couldn't be reached or is having trouble, and may be down.", "这次没有建议：连不上 AI 服务商，或它出了问题，可能暂时宕机了。")
+	case errors.As(err, &pe) && pe.Status == http.StatusTooManyRequests:
+		return tr(lang, "No suggestion this time: your AI provider is limiting requests.", "这次没有建议：AI 服务商限制了请求次数。")
+	case errors.As(err, &pe) && pe.Status == http.StatusUnauthorized:
+		return tr(lang, "No suggestion this time: your AI provider turned down the API key. Check it in Paylist's Settings.", "这次没有建议：AI 服务商拒绝了 API 密钥，请到 Paylist 的设置里检查。")
+	case errors.As(err, &pe) && pe.Status == http.StatusBadRequest:
+		return tr(lang, "No suggestion this time: your AI model's settings didn't work. Check them in Paylist's Settings.", "这次没有建议：AI 模型的设置有问题，请到 Paylist 的设置里检查。")
+	}
+	return tr(lang, "No suggestion this time: your AI model ran into an error.", "这次没有建议：AI 模型出错了。")
 }
 
 // reportFacts are the figures the model writes from, amounts written out.
