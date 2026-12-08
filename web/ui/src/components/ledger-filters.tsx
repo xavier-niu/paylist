@@ -6,7 +6,7 @@ import { useState, type ReactNode } from "react"
 import { ArrowUpDownIcon, CalendarIcon, CheckIcon, ChevronDownIcon, CreditCardIcon, HashIcon, PlusIcon, TagIcon, Trash2Icon, TypeIcon, type LucideIcon } from "lucide-react"
 
 import { DatePicker } from "@/components/date-picker"
-import { parseAmount } from "@/components/entry-dialog"
+import { parseAmount } from "@/lib/amount"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { dateLabel, type Entry, type LedgerOrder, type Option } from "@/lib/api"
 import { t } from "@/lib/i18n"

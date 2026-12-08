@@ -4,7 +4,7 @@ import { toast } from "sonner"
 
 import { useConfirm } from "@/components/confirm"
 import { DatePicker } from "@/components/date-picker"
-import { parseAmount } from "@/components/entry-dialog"
+import { parseAmount } from "@/lib/amount"
 import { RenewalMark } from "@/components/renewal-mark"
 import { askDeleteEntries, renewalChoice, toastDeleted } from "@/components/delete-entries"
 import { HistoryButton } from "@/components/entry-history"

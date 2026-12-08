@@ -5,13 +5,14 @@ import { toast } from "sonner"
 import { DatePicker } from "@/components/date-picker"
 import { Segments } from "@/components/segments"
 import { SubscriptionHistory } from "@/components/subscription-history"
-import { parseAmount } from "@/components/entry-dialog"
+import { parseAmount, settleAmount } from "@/lib/amount"
 import { useConfirm } from "@/components/confirm"
 import { ChoiceSelect, OptionSelect } from "@/components/option-select"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { api, currencySymbol, dateLabel, money, today, type CycleUnit, type FxRate, type Renewal, type Subscription } from "@/lib/api"
 import { CURRENCIES } from "@/lib/currencies"
+import { Sum } from "@/lib/money"
 import { t, tn } from "@/lib/i18n"
 import { useApp } from "@/lib/state"
 import { useLast } from "@/lib/use-last"
@@ -398,7 +399,8 @@ export function SubscriptionDialog({
           <Line icon={<HashIcon />} label={t("Amount")} htmlFor="sub-amount">
             <span className={cn("flex items-center gap-1.5 px-2", box)}>
               <span className="text-muted-foreground">{currencySymbol(cur)}</span>
-              <input id="sub-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
+              <input id="sub-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} onBlur={() => setAmount(settleAmount)} placeholder="0.00" className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
+              <Sum text={amount} />
             </span>
           </Line>
           <Line icon={<CoinsIcon />} label={t("Currency")}>
@@ -714,7 +716,8 @@ export function RenewDialog({
           <Line icon={<HashIcon />} label={t("Amount")} htmlFor="renew-amount">
             <span className={cn("flex items-center gap-1.5 px-2", box)}>
               <span className="text-muted-foreground">{currencySymbol(cur)}</span>
-              <input id="renew-amount" autoFocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
+              <input id="renew-amount" autoFocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} onBlur={() => setAmount(settleAmount)} placeholder="0.00" className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
+              <Sum text={amount} />
             </span>
           </Line>
           {foreign && (
@@ -730,7 +733,8 @@ export function RenewDialog({
             <Line icon={<HashIcon />} label={t("In {currency}", { currency: ledger.currency })} htmlFor="renew-ledger-amount">
               <span className={cn("flex items-center gap-1.5 px-2", box)}>
                 <span className="text-muted-foreground">{currencySymbol(ledger.currency)}</span>
-                <input id="renew-ledger-amount" inputMode="decimal" value={inLedgerCur} onChange={(e) => setInLedgerCur(e.target.value)} placeholder={t("What it came to")} className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
+                <input id="renew-ledger-amount" inputMode="decimal" value={inLedgerCur} onChange={(e) => setInLedgerCur(e.target.value)} onBlur={() => setInLedgerCur(settleAmount)} placeholder={t("What it came to")} className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
+                <Sum text={inLedgerCur} />
               </span>
             </Line>
           )}

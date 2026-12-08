@@ -39,6 +39,7 @@ Click a day, a type or a card to open its entries in a window, and click an entr
 One month as a table, edited in place, like a spreadsheet.
 
 - **Press N** anywhere to add an entry. **Shift+Enter** adds it, and the form stays open for the next one, listing those added so far to change or delete, and as you type a name it offers the ones you've used before (by pinyin too: "kf" finds 咖啡), filling in the type, currency and last amount (the card stays as it is).
+- **Do the sum in the amount.** Any amount field takes a sum, such as `36.8-0.31` or `(20+15)/2` (× and ÷ too, and full-width signs): it shows what that comes to as you type, becomes that when you leave the field, and is saved to the cent (36.49).
 - **Press R** for a refund, filled in like a new entry. If a purchase from the last 120 days has the same name and amount, it is deleted (with Undo); if not, the refund is added as a negative amount.
 - **Paid in another currency?** Choose it at the bottom of the form and type the amount in it: Paylist shows what it comes to at that day's exchange rate, and saves that, in the ledger's currency, with what you paid beside it (US$12.50). Rates are the European Central Bank's, from [Frankfurter](https://frankfurter.dev), or for currencies it doesn't cover, today's from [ExchangeRate-API](https://www.exchangerate-api.com).
 - **Deleting** asks first, then offers Undo, which brings the entries back as they were: their history, and the renewal that added one.

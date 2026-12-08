@@ -1,4 +1,5 @@
-import { money, type Entry } from "@/lib/api"
+import { money, plainAmount, type Entry } from "@/lib/api"
+import { isFormula, parseAmount } from "@/lib/amount"
 import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
@@ -38,4 +39,12 @@ export function Original({ entry, className }: { entry: Pick<Entry, "orig_amount
       {money(entry.orig_amount, entry.orig_currency)}
     </span>
   )
+}
+
+/** What a sum typed as an amount comes to, at the end of its box: = 36.49 (nothing for a plain number). */
+export function Sum({ text, className }: { text: string; className?: string }) {
+  if (!isFormula(text)) return null
+  const n = parseAmount(text)
+  if (!Number.isFinite(n)) return null
+  return <span className={cn("shrink-0 text-[13px] text-muted-foreground tabular-nums", className)} aria-live="polite">= {plainAmount(n)}</span>
 }

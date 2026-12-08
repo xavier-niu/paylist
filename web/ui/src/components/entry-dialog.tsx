@@ -12,23 +12,12 @@ import { Spinner } from "@/components/ui/spinner"
 import { api, currencySymbol, dateLabel, money, today, type Entry, type FxRate, type Suggestion } from "@/lib/api"
 import { CURRENCIES } from "@/lib/currencies"
 import { lastCard, rememberCard } from "@/lib/options"
-import { Original } from "@/lib/money"
+import { parseAmount, settleAmount } from "@/lib/amount"
+import { Original, Sum } from "@/lib/money"
 import { optionColor, useApp } from "@/lib/state"
 import { matchAt } from "@/lib/search"
 import { cn } from "@/lib/utils"
 import { t, tn } from "@/lib/i18n"
-
-/** "12.5", "¥1,200", "1 200,50", "(12.50)" → a number; NaN when it isn't one. */
-export function parseAmount(s: string): number {
-  let t = s.trim()
-  const paren = /^\(.*\)$/.test(t)
-  t = t.replace(/[^\d.,\-−]/g, "").replace("−", "-")
-  if (/,\d{1,2}$/.test(t) && !t.includes(".")) t = t.replace(/\./g, "").replace(",", ".")
-  t = t.replace(/,/g, "")
-  if (t === "" || t === "-") return NaN
-  const n = Number(t)
-  return paren ? -Math.abs(n) : n
-}
 
 /**
  * The form for one entry: new ones (the New button, or N), added one after
@@ -585,10 +574,12 @@ export function EntryDialog({
                   inputMode="decimal"
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
+                  onBlur={() => setAmount(settleAmount)}
                   placeholder="0.00"
                   aria-label={refund ? t("Refund") : t("Amount")}
                   className={cn("h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground", typed < 0 && !refund && "text-red")}
                 />
+                <Sum text={amount} />
               </span>
             </div>
             {refund && picked && (
