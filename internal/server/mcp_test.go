@@ -323,6 +323,11 @@ func TestMCPSubscriptions(t *testing.T) {
 	if m, msg := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "update", "id": nf, "every": 3}); msg != "" || m.Subscription.Every != 3 || m.Subscription.Following != "2027-04-30" {
 		t.Errorf("update: %s %+v", msg, m)
 	}
+	// Cancelled without a date: at the end of the cycle paid for, the day it would renew next; not due, and no longer counted.
+	if m, msg := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "cancel", "id": nf}); msg != "" || m.Subscription.EndedOn != "2027-01-31" || m.Subscription.Due {
+		t.Errorf("cancel at the cycle's end: %s %+v", msg, m)
+	}
+	callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "resume", "id": nf, "next_date": "2027-01-31"})
 	if m, msg := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "delete", "id": nf}); msg != "" || !m.Deleted {
 		t.Errorf("delete: %s %+v", msg, m)
 	}

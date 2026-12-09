@@ -5,7 +5,7 @@ import { toast } from "sonner"
 import { Tag } from "@/components/option-select"
 import { SubscriptionDialog, SubscriptionPopup, type SubscriptionView } from "@/components/subscription-dialogs"
 import { Loading, Skeleton } from "@/components/ui/skeleton"
-import { api, dateLabel, money, thisMonth, type Subscription, type SubscriptionList } from "@/lib/api"
+import { api, dateLabel, money, thisMonth, today, type Subscription, type SubscriptionList } from "@/lib/api"
 import { t } from "@/lib/i18n"
 import { optionColor, useApp } from "@/lib/state"
 import { cycleLabel, daysUntil, sinceLabel, whenLabel } from "@/lib/subscriptions"
@@ -95,7 +95,10 @@ export function SubscriptionsOverview() {
             {s.type && <Tag name={s.type} color={optionColor(options, "type", s.type)} className="w-32 shrink-0 !bg-transparent !px-0 text-[13px] text-ink-2 !shadow-none max-md:hidden" />}
             <span className="grid w-32 shrink-0 text-right max-sm:hidden">
               {s.ended_on ? (
-                <span className="text-[13px] text-ink-2">{t("Cancelled {date}", { date: dateLabel(s.ended_on, { month: "short", day: "numeric" }) })}</span>
+                <span className="text-[13px] text-ink-2">
+                  {/* Cancelled at the end of its cycle: it runs until then. */}
+                  {t(s.ended_on > today() ? "Ends {date}" : "Cancelled {date}", { date: dateLabel(s.ended_on, { month: "short", day: "numeric" }) })}
+                </span>
               ) : (
                 <>
                   <span className={cn("text-[13px] tabular-nums", s.due ? "font-medium text-blue" : days <= 7 && "text-ink")}>{whenLabel(s.next_date)}</span>

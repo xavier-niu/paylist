@@ -190,6 +190,8 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
   }
   const editable = (r: Row) => canWrite && !r.skipped && !r.pending
 
+  // One still to come that its subscription renews for next: confirmed now (paid early, when not due yet).
+  const renewable = (r: Row) => canWrite && !!r.pending && subOf(r.subscription_id)?.next_date === r.due_date
   const open = (r: Row, view?: SubscriptionView) => {
     const sub = subOf(r.subscription_id)
     if (sub) setOpened({ sub, view })
@@ -230,9 +232,15 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
           </span>
         </span>
         {r.pending && <span className="flex-1" />}
-        {r.pending === "due" && canWrite && (
+        {r.pending === "due" && renewable(r) && (
           <button type="button" onClick={() => open(r, "renew")} className="pill dark !h-7 shrink-0 !px-3 text-[12.5px]">
             {t("Confirm")}
+          </button>
+        )}
+        {/* Not due yet, but next: it can be paid early. */}
+        {r.pending === "upcoming" && renewable(r) && (
+          <button type="button" onClick={() => open(r, "renew")} className="pill !h-7 shrink-0 !px-3 text-[12.5px]" title={t("Renew early")}>
+            {t("Renew")}
           </button>
         )}
         {editable(r) && (
@@ -482,8 +490,8 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
                   {(i === 0 || dayOf(rows[i - 1]) !== day) && <div className="pt-3 pb-1 text-[12px] text-ink-2">{dateLabel(day)}</div>}
                   <button
                     type="button"
-                    disabled={!editable(r) && !(r.pending === "due" && canWrite)}
-                    onClick={() => (r.pending ? open(r, "renew") : setEditing(r))}
+                    disabled={!editable(r) && !r.pending}
+                    onClick={() => (r.pending ? open(r, renewable(r) ? "renew" : undefined) : setEditing(r))}
                     className={cn("flex w-full items-center gap-3 border-b border-rule py-2.5 text-left enabled:active:bg-wash", r.pending && "text-muted-foreground")}
                   >
                     <span className="min-w-0 flex-1">

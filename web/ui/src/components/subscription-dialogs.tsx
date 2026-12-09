@@ -10,7 +10,7 @@ import { useConfirm } from "@/components/confirm"
 import { ChoiceSelect, OptionSelect } from "@/components/option-select"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
-import { api, currencySymbol, dateLabel, money, today, type CycleUnit, type FxRate, type LedgerRenewal, type Renewal, type Subscription } from "@/lib/api"
+import { api, currencySymbol, dateLabel, money, today, type CycleUnit, type FxRate, type Entry, type LedgerRenewal, type Renewal, type Subscription } from "@/lib/api"
 import { CURRENCIES } from "@/lib/currencies"
 import { Sum } from "@/lib/money"
 import { t, tn } from "@/lib/i18n"
@@ -76,16 +76,78 @@ function useRate(open: boolean, from: string, to: string, date: string) {
 const unitName = (u: CycleUnit, n: number) =>
   ({ day: tn(n, "day", "days"), week: tn(n, "week", "weeks"), month: tn(n, "month", "months"), year: tn(n, "year", "years") })[u]
 
-/** Asks before cancelling a subscription: it won't renew again until resumed. */
-function askCancel(ask: ReturnType<typeof useConfirm>[0], name: string, run: () => void | Promise<void>) {
+/**
+ * How a subscription is cancelled: at the end of the cycle paid for, with no
+ * refund (the usual way: it runs until it would have renewed, and ends then);
+ * or now, its last renewal refunded.
+ */
+type CancelWay = "end" | "now"
+
+/** The day it ends, cancelled that way: when it would renew next, or today. */
+const endsOn = (sub: Subscription, way: CancelWay) => (way === "end" ? sub.next_date : today())
+
+function CancelChoice({ choice, sub }: { choice: { current: CancelWay }; sub: Subscription }) {
+  const [way, setWay] = useState<CancelWay>(choice.current)
+  const pick = (w: CancelWay) => {
+    choice.current = w
+    setWay(w)
+  }
+  const ends = sub.next_date
+  const items: [CancelWay, string, string][] = [
+    ["end", t("At the end of this cycle"), ends > today() ? t("Until {date}, no refund", { date: dateLabel(ends, { month: "short", day: "numeric" }) }) : t("No refund")],
+    ["now", t("Now, with a refund"), ""],
+  ]
+  return (
+    <div role="radiogroup" aria-label={t("When it ends")} className="grid gap-2">
+      {items.map(([w, title, note]) => (
+        <button
+          key={w}
+          type="button"
+          role="radio"
+          aria-checked={way === w}
+          onClick={() => pick(w)}
+          className={cn(
+            "flex items-start gap-3 rounded-[12px] px-3.5 py-3 text-left outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-ink/25",
+            way === w ? "shadow-[inset_0_0_0_1.5px_var(--ink)]" : "shadow-[inset_0_0_0_1px_var(--rule)] hover:bg-wash",
+          )}
+        >
+          <span aria-hidden="true" className={cn("mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border", way === w ? "border-ink" : "border-rule-2")}>
+            {way === w && <span className="size-2 rounded-full bg-ink" />}
+          </span>
+          <span className="grid gap-0.5">
+            <span className="text-[14px] font-medium">{title}</span>
+            {note && <span className="text-[13px] text-ink-2">{note}</span>}
+          </span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** Asks before cancelling a subscription, and how: at the end of this cycle (the default), or now, with a refund. */
+function askCancel(ask: ReturnType<typeof useConfirm>[0], sub: Subscription, run: (way: CancelWay) => void | Promise<void>) {
+  const choice = { current: "end" as CancelWay }
   ask({
-    title: t("Cancel {name}?", { name }),
-    body: t("It won't renew again; you can resume it later."),
+    title: t("Cancel {name}?", { name: sub.name }),
+    extra: <CancelChoice choice={choice} sub={sub} />,
     action: t("Cancel subscription"),
     dismiss: t("Keep it"),
-    run,
+    run: () => run(choice.current),
   })
 }
+
+/** Cancelled now: the refund form, filled in from its last renewal's entry (none from a balance: nothing to record). */
+async function refundLast(sub: Subscription, refund: (of?: Entry) => void) {
+  const last = (await api.renewals(sub.id)).find((r) => !r.skipped && r.entry_id)
+  if (!last?.entry_id || !last.date) return
+  const { entries } = await api.entries(last.date.slice(0, 7))
+  const e = entries.find((x) => x.id === last.entry_id)
+  if (e) refund(e)
+}
+
+/** What a toast says once it's cancelled: ending now, or on the day it would have renewed. */
+const cancelledText = (sub: Subscription, way: CancelWay) =>
+  way === "end" && sub.next_date > today() ? t("Cancelled {name}: it ends on {date}.", { name: sub.name, date: dateLabel(sub.next_date) }) : t("Cancelled {name}.", { name: sub.name })
 
 /** A date worked out, not typed: shown in a field's place, greyed. */
 function ReadOnlyDate({ date }: { date: string }) {
@@ -224,7 +286,7 @@ export function SubscriptionDialog({
   /** Its title only for screen readers: SubscriptionPopup's switch stands above it. */
   hideTitle?: boolean
 }) {
-  const { ledger, options, reloadOptions, bumpTable, canWrite } = useApp()
+  const { ledger, options, reloadOptions, bumpTable, canWrite, refund } = useApp()
   const [ask, asking] = useConfirm()
   const [name, setName] = useState("")
   const [amount, setAmount] = useState("")
@@ -304,7 +366,12 @@ export function SubscriptionDialog({
     if (!ready || busy) return
     void run(() => (sub ? api.updateSubscription(sub.id, fields()) : api.createSubscription(fields())), sub ? t("Saved {name}.", { name: name.trim() }) : t("Added {name}.", { name: name.trim() }))
   }
-  const cancelIt = () => sub && askCancel(ask, sub.name, () => run(() => api.updateSubscription(sub.id, { ended_on: today() }), t("Cancelled {name}.", { name: sub.name })))
+  const cancelIt = () =>
+    sub &&
+    askCancel(ask, sub, async (way) => {
+      await run(() => api.updateSubscription(sub.id, { ended_on: endsOn(sub, way) }), cancelledText(sub, way))
+      if (way === "now") void refundLast(sub, refund).catch((e) => toast.error((e as Error).message))
+    })
   // Resumed, it renews next on the date in the form.
   const resume = () => sub && void run(() => api.updateSubscription(sub.id, { ended_on: "", next_date: next }), t("Resumed {name}.", { name: sub.name }))
   const remove = () => {
@@ -450,7 +517,7 @@ export function SubscriptionDialog({
                 {t("Renewals")}
                 {sub.renewals > 0 && <> · {money(sub.paid, ledger.currency)}</>}
               </span>
-              {ended && <span>{t("Cancelled on {date}", { date: dateLabel(sub.ended_on!) })}</span>}
+              {ended && <span>{sub.ended_on! > today() ? t("Ends on {date}", { date: dateLabel(sub.ended_on!) }) : t("Cancelled on {date}", { date: dateLabel(sub.ended_on!) })}</span>}
             </div>
             {renewals === null ? (
               <div className="px-2 py-2"><Spinner className="size-4 text-ink-2" /></div>
@@ -534,7 +601,7 @@ export function RenewDialog({
   /** Its title only for screen readers: SubscriptionPopup's switch stands above it. */
   hideTitle?: boolean
 }) {
-  const { ledger, options, reloadOptions, bumpTable } = useApp()
+  const { ledger, options, reloadOptions, bumpTable, refund } = useApp()
   const [ask, asking] = useConfirm()
   const open = !!sub
   const [date, setDate] = useState("")
@@ -603,14 +670,16 @@ export function RenewDialog({
     }
   }
 
-  // Not renewing at all: cancelled today, so it's no longer due. Undo
+  // Not renewing at all: it ends at the end of this cycle (the day it was
+  // due), or now, with a refund; either way it's no longer due. Undo
   // resumes it as it was, due on the same day.
-  const cancelIt = async () => {
+  const cancelIt = async (way: CancelWay) => {
     if (!sub) return
     setBusy("cancel")
     try {
-      await api.updateSubscription(sub.id, { ended_on: today() })
-      toast.success(t("Cancelled {name}.", { name: sub.name }), {
+      await api.updateSubscription(sub.id, { ended_on: endsOn(sub, way) })
+      if (way === "now") void refundLast(sub, refund).catch((e) => toast.error((e as Error).message))
+      toast.success(cancelledText(sub, way), {
         action: {
           label: t("Undo"),
           onClick: () => {
@@ -733,7 +802,7 @@ export function RenewDialog({
           {note && <Hint>{note}</Hint>}
         </div>
         <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-1.5 border-t border-rule bg-sheet px-5 py-3.5">
-          <button type="button" className="btn ghost !text-red" onClick={() => sub && askCancel(ask, sub.name, cancelIt)} disabled={!!busy}>
+          <button type="button" className="btn ghost !text-red" onClick={() => sub && askCancel(ask, sub, cancelIt)} disabled={!!busy}>
             {busy === "cancel" && <Spinner className="size-3.5" />}
             {t("Cancel subscription")}
           </button>
