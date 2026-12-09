@@ -9,7 +9,7 @@ import { cycleLabel } from "@/lib/subscriptions"
 import { cn } from "@/lib/utils"
 
 // A subscription's history, as an entry's: who added it and who changed
-// what, each renewal confirmed, skipped or taken back, each renewal's entry
+// what, each renewal confirmed, skipped, taken back or put right, each renewal's entry
 // deleted, and its cancelling and resuming; through what, and when.
 
 const FIELDS: Record<string, () => string> = {
@@ -98,6 +98,17 @@ export function SubscriptionHistory({ sub }: { sub: Subscription }) {
           head: tParts("{who} took back the renewal due {date}", { who: who(ev), date: due }),
           lines: [c.skipped ? t("It had been skipped.") : paid(c), ...changed(["due_date", "date", "paid", "orig", "skipped"])],
         }
+      case "renewal_changed": {
+        // What was paid, when, and in another currency: from what to what (paid in the ledger's currency).
+        const lines = Object.entries(c)
+          .filter(([f]) => f !== "due_date")
+          .map(([f, [before, after]]) => {
+            const v = (x: unknown) => (x === null || x === undefined || x === "" ? "—" : f === "paid" ? money(Number(x), ledger.currency) : f === "date" ? dateLabel(String(x)) : String(x))
+            const label = f === "paid" ? t("Paid") : f === "date" ? t("Paid on") : f === "orig" ? t("In another currency") : f === "note" ? t("Note") : f
+            return `${label}: ${v(before)} → ${v(after)}`
+          })
+        return { head: tParts("{who} changed the renewal due {date}", { who: who(ev), date: due }), lines }
+      }
       case "entry_deleted":
         return {
           head: c.refunded

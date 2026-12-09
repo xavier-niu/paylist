@@ -303,16 +303,28 @@ func (s *Store) insertEntry(ctx context.Context, tx *sql.Tx, ledgerID int64, in 
 	return id, logEntry(ctx, tx, id, EntryCreated, c)
 }
 
-// UpdateEntry changes the given fields of an entry.
+// UpdateEntry changes the given fields of an entry. One a subscription's
+// renewal added takes its renewal with it: what was paid and when.
 func (s *Store) UpdateEntry(ctx context.Context, ledgerID, id int64, in EntryInput) (*Entry, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
+	if err := s.updateEntry(ctx, tx, ledgerID, id, in); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return s.GetEntry(ctx, ledgerID, id)
+}
+
+// updateEntry is UpdateEntry in tx.
+func (s *Store) updateEntry(ctx context.Context, tx *sql.Tx, ledgerID, id int64, in EntryInput) error {
 	e, err := scanEntry(tx.QueryRowContext(ctx, `SELECT `+entryCols+` FROM entries WHERE ledger_id = ? AND id = ?`, ledgerID, id))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	cents, _ := toCents(e.Amount)
 	was := cents
@@ -326,35 +338,35 @@ func (s *Store) UpdateEntry(ctx context.Context, ledgerID, id int64, in EntryInp
 	wasOrig := origText(orig, origCur)
 	if in.Name != nil {
 		if e.Name, err = cleanEntryName(*in.Name); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if in.Amount != nil {
 		if cents, err = toCents(*in.Amount); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if in.Date != nil {
 		d, err := ParseDate(*in.Date)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		e.Date = d.Format(dateLayout)
 	}
 	if in.Type != nil {
 		if e.Type, err = s.ensureOption(ctx, tx, ledgerID, KindType, *in.Type, ""); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if in.Card != nil {
 		if e.Card, err = s.ensureOption(ctx, tx, ledgerID, KindCard, *in.Card, ""); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	switch {
 	case in.OrigCurrency != nil:
 		if orig, origCur, err = origFields(in.OrigAmount, in.OrigCurrency); err != nil {
-			return nil, err
+			return err
 		}
 	case cents != was:
 		// The amount changed by itself: what was paid elsewhere no longer matches it.
@@ -362,7 +374,7 @@ func (s *Store) UpdateEntry(ctx context.Context, ledgerID, id int64, in EntryInp
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE entries SET name = ?, type = ?, amount = ?, date = ?, card = ?, orig_amount = ?, orig_currency = ?, updated_at = ?
 		WHERE ledger_id = ? AND id = ?`, e.Name, e.Type, cents, e.Date, e.Card, orig, origCur, now(), ledgerID, id); err != nil {
-		return nil, err
+		return err
 	}
 	c := change{}
 	c.add("name", before.Name, e.Name)
@@ -372,12 +384,12 @@ func (s *Store) UpdateEntry(ctx context.Context, ledgerID, id int64, in EntryInp
 	c.add("card", before.Card, e.Card)
 	c.add("orig", wasOrig, origText(orig, origCur))
 	if err := logEntry(ctx, tx, id, EntryChanged, c); err != nil {
-		return nil, err
+		return err
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
+	if c["amount"] == nil && c["date"] == nil && c["orig"] == nil {
+		return nil
 	}
-	return s.GetEntry(ctx, ledgerID, id)
+	return syncRenewal(ctx, tx, id, cents, e.Date, orig, origCur)
 }
 
 // DeleteEntries deletes the user's entries with these ids and returns how many went.

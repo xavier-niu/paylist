@@ -2,11 +2,13 @@ package server
 
 import (
 	"context"
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"math"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -314,9 +316,9 @@ func (s *Server) handleSubscriptionHistory(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, h)
 }
 
-// renewed is what confirming, skipping or undoing a renewal did.
+// renewed is what confirming, skipping, undoing or changing a renewal did.
 type renewed struct {
-	Renewal      *store.Renewal      `json:"renewal" jsonschema:"the renewal confirmed, skipped or taken back"`
+	Renewal      *store.Renewal      `json:"renewal" jsonschema:"the renewal confirmed, skipped, taken back or changed"`
 	Subscription *store.Subscription `json:"subscription" jsonschema:"the subscription as it now is: when it renews next, and at what amount"`
 }
 
@@ -359,6 +361,151 @@ func (s *Server) handleUndoRenewal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, renewed{rn, sb})
+}
+
+// renewalTable is a ledger's renewals across its subscriptions, and the
+// years it has any in.
+type renewalTable struct {
+	Renewals []store.LedgerRenewal `json:"renewals" jsonschema:"the renewals, the latest first: each subscription's name and id, when it was due and paid, what it came to in the ledger's currency (and in another), the entry it added (none when paid from a balance, or deleted since) with that entry's type and card, or skipped"`
+	Years    []int                 `json:"years" jsonschema:"the years the ledger has renewals in, the latest first"`
+}
+
+// renewalFilter reads a year (YYYY) or a month (YYYY-MM), and a
+// subscription's id, into a filter.
+func renewalFilter(year, month string, subscription int64) (store.RenewalFilter, error) {
+	f := store.RenewalFilter{SubscriptionID: subscription}
+	year, month = strings.TrimSpace(year), strings.TrimSpace(month)
+	switch {
+	case year != "" && month != "":
+		return f, errors.New("give a year or a month, not both")
+	case month != "":
+		m, err := time.Parse("2006-01", month)
+		if err != nil || m.Year() < 1900 {
+			return f, fmt.Errorf("the month is %q: write it as YYYY-MM, such as 2025-11", month)
+		}
+		f.From, f.To = m.Format(time.DateOnly), m.AddDate(0, 1, -1).Format(time.DateOnly)
+	case year != "":
+		y, err := strconv.Atoi(year)
+		if err != nil || y < 1900 || y > 9999 {
+			return f, fmt.Errorf("the year is %q: write it as YYYY, such as 2025", year)
+		}
+		f.From, f.To = fmt.Sprintf("%04d-01-01", y), fmt.Sprintf("%04d-12-31", y)
+	}
+	return f, nil
+}
+
+func (s *Server) ledgerRenewals(ctx context.Context, ledgerID int64, f store.RenewalFilter) (*renewalTable, error) {
+	rs, err := s.opts.Store.LedgerRenewals(ctx, ledgerID, f)
+	if err != nil {
+		return nil, err
+	}
+	ys, err := s.opts.Store.RenewalYears(ctx, ledgerID)
+	if err != nil {
+		return nil, err
+	}
+	return &renewalTable{rs, ys}, nil
+}
+
+// handleLedgerRenewals: ?year= or ?month=, and ?subscription=, the ledger's renewals.
+func (s *Server) handleLedgerRenewals(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	var sub int64
+	if v := q.Get("subscription"); v != "" {
+		var err error
+		if sub, err = strconv.ParseInt(v, 10, 64); err != nil {
+			writeError(w, http.StatusBadRequest, "No such subscription.")
+			return
+		}
+	}
+	f, err := renewalFilter(q.Get("year"), q.Get("month"), sub)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, sentence(err))
+		return
+	}
+	out, err := s.ledgerRenewals(r.Context(), currentLedger(r.Context()).ID, f)
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// handleExportRenewals downloads the renewals ?month= (or ?year=, and
+// ?subscription=) selects, as the Subscriptions page lists them.
+func (s *Server) handleExportRenewals(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	var sub int64
+	if v := q.Get("subscription"); v != "" {
+		var err error
+		if sub, err = strconv.ParseInt(v, 10, 64); err != nil {
+			writeError(w, http.StatusBadRequest, "No such subscription.")
+			return
+		}
+	}
+	f, err := renewalFilter(q.Get("year"), q.Get("month"), sub)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, sentence(err))
+		return
+	}
+	rs, err := s.opts.Store.LedgerRenewals(r.Context(), currentLedger(r.Context()).ID, f)
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	name := "paylist-renewals"
+	if p := strings.TrimSpace(q.Get("month") + q.Get("year")); p != "" {
+		name += "-" + p
+	}
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.csv"`, name))
+	cw := csv.NewWriter(w)
+	_ = cw.Write([]string{"Subscription", "Type", "Amount", "Paid on", "Due", "Card", "Status", "Original amount", "Original currency", "Note"})
+	// The oldest first, as the page lists a month.
+	for i := len(rs) - 1; i >= 0; i-- {
+		rn := rs[i]
+		amount, orig, status := "", "", "in the ledger"
+		if rn.Amount != nil {
+			amount = strconv.FormatFloat(*rn.Amount, 'f', 2, 64)
+		}
+		if rn.OrigAmount != nil {
+			orig = strconv.FormatFloat(*rn.OrigAmount, 'f', 2, 64)
+		}
+		switch {
+		case rn.Skipped:
+			status = "skipped"
+		case rn.EntryID == nil:
+			status = "not in the ledger"
+		}
+		_ = cw.Write([]string{csvSafe(rn.Name), csvSafe(rn.Type), amount, rn.Date, rn.DueDate, csvSafe(rn.Card), status, orig, rn.OrigCurrency, csvSafe(rn.Note)})
+	}
+	cw.Flush()
+}
+
+// handleUpdateRenewal puts a confirmed renewal right, and its entry with it.
+func (s *Server) handleUpdateRenewal(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "subscription")
+	if !ok {
+		return
+	}
+	rid, err := strconv.ParseInt(r.PathValue("renewal"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "No such renewal.")
+		return
+	}
+	var in store.RenewalInput
+	if !decode(w, r, &in) {
+		return
+	}
+	rn, err := s.opts.Store.UpdateRenewal(r.Context(), currentLedger(r.Context()).ID, id, rid, in)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "No such renewal.")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, sentence(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, rn)
 }
 
 // ---------------------------------------------------------------- reminders

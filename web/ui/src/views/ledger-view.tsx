@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
-import { ArrowUpDownIcon, DownloadIcon, EyeIcon, ListFilterIcon, EllipsisIcon, PlusIcon, SearchIcon, Trash2Icon, Undo2Icon } from "lucide-react"
+import { ArrowUpDownIcon, DownloadIcon, EyeIcon, ListFilterIcon, EllipsisIcon, PlusIcon, Trash2Icon, Undo2Icon } from "lucide-react"
 import { toast } from "sonner"
 
 import { useConfirm } from "@/components/confirm"
@@ -8,7 +8,7 @@ import { parseAmount } from "@/lib/amount"
 import { RenewalMark } from "@/components/renewal-mark"
 import { askDeleteEntries, renewalChoice, toastDeleted } from "@/components/delete-entries"
 import { HistoryButton } from "@/components/entry-history"
-import { FilterLine, isActive, newFilter, passes, SortLine, ToolbarToggle, type Filter } from "@/components/ledger-filters"
+import { FilterLine, isActive, newFilter, passes, SortLine, ToolbarSearch, ToolbarToggle, type Filter } from "@/components/ledger-filters"
 import { MonthHeading } from "@/components/month-picker"
 import { OptionSelect, Tag } from "@/components/option-select"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -49,7 +49,7 @@ function TextCell({ value, onSave, label, className }: { value: string; onSave: 
 }
 
 /** An amount, as a plain number (the column header names the currency). */
-function AmountCell({ value, onSave, label = t("Amount"), fit = false }: { value: number; onSave: (n: number) => Promise<boolean>; label?: string; fit?: boolean }) {
+export function AmountCell({ value, onSave, label = t("Amount"), fit = false }: { value: number; onSave: (n: number) => Promise<boolean>; label?: string; fit?: boolean }) {
   const [editing, setEditing] = useState(false)
   const [text, setText] = useState("")
   const commit = async () => {
@@ -87,7 +87,7 @@ function AmountCell({ value, onSave, label = t("Amount"), fit = false }: { value
 }
 
 /** A date, "Nov 3 Tue" (faded when the row above has the same day); clicking opens a calendar. */
-function DateCell({ value, onChange, label = t("Date"), faded = false }: { value: string; onChange: (d: string) => void; label?: string; faded?: boolean }) {
+export function DateCell({ value, onChange, label = t("Date"), faded = false }: { value: string; onChange: (d: string) => void; label?: string; faded?: boolean }) {
   return (
     <DatePicker value={value} onChange={onChange} label={label} className={cn("cell gap-1.5", faded && "opacity-45")}>
       <span>{dateLabel(value, { month: "short", day: "numeric" })}</span>
@@ -99,7 +99,7 @@ function DateCell({ value, onChange, label = t("Date"), faded = false }: { value
 type Order = LedgerOrder
 
 /** One of the header's figures: a small label over its value. */
-function HeaderFigure({ label, title, children }: { label: string; title?: string; children: ReactNode }) {
+export function HeaderFigure({ label, title, children }: { label: string; title?: string; children: ReactNode }) {
   return (
     <div className="min-w-0" title={title}>
       <dt className="text-[12px] text-ink-2">{label}</dt>
@@ -397,38 +397,7 @@ export function LedgerView({ month, setMonth, typeParam = "" }: { month: string;
                 if (open) setTimeout(() => setSortOpen(true), 0)
               }}
             />
-            {/* Search: an icon that opens into a field on hover (after a beat, so passing over it doesn't) or focus,
-                and stays open while it holds text. The field eases open; its text fades in once there's room. */}
-            <label
-              title={t("Search")}
-              data-open={query !== "" || undefined}
-              className={cn(
-                "group/search flex h-8 w-8 shrink-0 cursor-text items-center overflow-hidden rounded-full bg-sheet pl-2 text-ink-2",
-                "shadow-[inset_0_0_0_1px_var(--rule-2)] transition-[width,background-color,box-shadow,color] duration-200 ease-[cubic-bezier(.32,.72,0,1)]",
-                "hover:w-52 hover:bg-wash hover:text-ink hover:shadow-[inset_0_0_0_1px_transparent] hover:delay-100 hover:duration-300",
-                "focus-within:w-52 focus-within:bg-sheet focus-within:text-ink focus-within:shadow-[inset_0_0_0_1.5px_var(--ink)] focus-within:delay-0 focus-within:duration-300",
-                "data-open:w-52 data-open:bg-wash data-open:shadow-[inset_0_0_0_1px_transparent]",
-                "motion-reduce:transition-none",
-              )}
-            >
-              <SearchIcon className="size-4 shrink-0 transition-transform duration-300 ease-[cubic-bezier(.32,.72,0,1)] group-hover/search:scale-90 group-focus-within/search:scale-90" />
-              <input
-                id="table-search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => e.key === "Escape" && (setQuery(""), (e.target as HTMLInputElement).blur())}
-                placeholder={t("Search")}
-                aria-label={t("Search")}
-                className={cn(
-                  "ml-2 h-full w-full min-w-0 bg-transparent pr-3 text-[14px] text-ink outline-none placeholder:text-ink-2",
-                  "-translate-x-1.5 opacity-0 transition-[opacity,transform] duration-150 ease-out",
-                  "group-hover/search:translate-x-0 group-hover/search:opacity-100 group-hover/search:delay-200 group-hover/search:duration-300",
-                  "group-focus-within/search:translate-x-0 group-focus-within/search:opacity-100 group-focus-within/search:delay-100 group-focus-within/search:duration-300",
-                  "group-data-open/search:translate-x-0 group-data-open/search:opacity-100",
-                  "motion-reduce:transition-none",
-                )}
-              />
-            </label>
+            <ToolbarSearch id="table-search" value={query} onChange={setQuery} />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button type="button" className="pill !w-8 justify-center !px-0" aria-label={t("More actions")}>

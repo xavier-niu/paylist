@@ -10,7 +10,7 @@ import { useConfirm } from "@/components/confirm"
 import { ChoiceSelect, OptionSelect } from "@/components/option-select"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
-import { api, currencySymbol, dateLabel, money, today, type CycleUnit, type FxRate, type Renewal, type Subscription } from "@/lib/api"
+import { api, currencySymbol, dateLabel, money, today, type CycleUnit, type FxRate, type LedgerRenewal, type Renewal, type Subscription } from "@/lib/api"
 import { CURRENCIES } from "@/lib/currencies"
 import { Sum } from "@/lib/money"
 import { t, tn } from "@/lib/i18n"
@@ -805,5 +805,133 @@ export function RenewDialog({
         </div>
       </form>
     </Sheet>
+  )
+}
+
+/**
+ * Puts a confirmed renewal right: when it was paid and what it came to (and
+ * what it was in another currency, when it was). Its entry, when it added
+ * one, changes with it; the subscription's own amount stays.
+ */
+/** sub: the renewal's subscription, to offer what it came to for the renewals after. */
+export function RenewalEditDialog({ renewal, sub, onClose, onSaved }: { renewal: LedgerRenewal | null; sub?: Subscription; onClose: () => void; onSaved: (r: LedgerRenewal) => void }) {
+  const { ledger, bumpTable } = useApp()
+  const shown = useLast(renewal)
+  const [date, setDate] = useState("")
+  const [amount, setAmount] = useState("")
+  const [orig, setOrig] = useState("")
+  const [note, setNote] = useState("")
+  const [ahead, setAhead] = useState<"this" | "ahead">("this")
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (!renewal) return
+    setDate(renewal.date ?? renewal.due_date)
+    setAmount(renewal.amount != null ? renewal.amount.toFixed(2) : "")
+    setOrig(renewal.orig_amount != null ? renewal.orig_amount.toFixed(2) : "")
+    setNote(renewal.note ?? "")
+    setAhead("this")
+  }, [renewal])
+
+  const r = shown
+  const n = parseAmount(amount)
+  const o = parseAmount(orig)
+  const foreign = !!r?.orig_currency
+  const ready = !!r && date !== "" && Number.isFinite(n) && n >= 0 && (!foreign || (Number.isFinite(o) && o >= 0))
+  // What the renewals after would cost, in the subscription's currency, when it's running and that differs from its amount now.
+  const next = !r || !sub || sub.ended_on ? NaN : foreign ? (r.orig_currency === sub.currency ? o : NaN) : sub.currency === ledger.currency ? n : NaN
+  const offerAhead = !!sub && Number.isFinite(next) && next >= 0 && Math.round(next * 100) !== Math.round(sub.amount * 100)
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!r || !ready || busy) return
+    setBusy(true)
+    try {
+      const saved = await api.updateRenewal(r.subscription_id, r.id, {
+        date,
+        amount: n,
+        ...(foreign ? { orig_amount: o, orig_currency: r.orig_currency } : {}),
+        note: note.trim(),
+        from_now_on: offerAhead && ahead === "ahead",
+      })
+      toast.success(t("Changed the renewal of {name} due {date}.", { name: r.name, date: dateLabel(r.due_date) }))
+      bumpTable()
+      onSaved(saved)
+      onClose()
+    } catch (err) {
+      toast.error((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog open={!!renewal} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className={sheet}>
+        <form onSubmit={save} className="min-w-0">
+          <div className="px-7 pt-6 pb-1">
+            <DialogTitle className="flex items-center gap-2 text-[13px] font-normal text-ink-2">
+              <PencilIcon aria-hidden="true" className="size-4" /> {t("Change renewal")}
+            </DialogTitle>
+            <div className="mt-2 text-[17px] font-semibold">{r?.name}</div>
+            <DialogDescription className="mt-0.5 text-[13px] text-ink-2">{r && t("Due {date}", { date: dateLabel(r.due_date) })}</DialogDescription>
+          </div>
+          <div className="grid gap-0.5 px-7 pt-3 pb-5">
+            <Line icon={<CalendarIcon />} label={t("Paid on")}>
+              <DatePicker value={date} onChange={setDate} label={t("Paid on")} className={cn("h-[34px] px-2 text-[14px]", box)} />
+            </Line>
+            {foreign && r && (
+              <Line icon={<CoinsIcon />} label={t("Paid in {currency}", { currency: r.orig_currency! })} htmlFor="renewal-orig">
+                <span className={cn("flex items-center gap-1.5 px-2", box)}>
+                  <span className="text-muted-foreground">{currencySymbol(r.orig_currency!)}</span>
+                  <input id="renewal-orig" name="orig_amount" autoComplete="off" inputMode="decimal" value={orig} onChange={(e) => setOrig(e.target.value)} onBlur={() => setOrig(settleAmount)} placeholder="0.00" className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
+                  <Sum text={orig} />
+                </span>
+              </Line>
+            )}
+            <Line icon={<HashIcon />} label={foreign ? t("In {currency}", { currency: ledger.currency }) : t("Amount")} htmlFor="renewal-amount">
+              <span className={cn("flex items-center gap-1.5 px-2", box)}>
+                <span className="text-muted-foreground">{currencySymbol(ledger.currency)}</span>
+                <input id="renewal-amount" name="amount" autoComplete="off" autoFocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} onBlur={() => setAmount(settleAmount)} placeholder="0.00" className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
+                <Sum text={amount} />
+              </span>
+            </Line>
+            <Hint spaced>{r?.entry_id ? t("Its entry in the ledger changes with it.") : t("It added no entry: only the renewal changes.")}</Hint>
+            {offerAhead && sub && (
+              <>
+                <Line icon={<RepeatIcon />} label={t("Next renewals")}>
+                  <Segments
+                    label={t("Next renewals")}
+                    value={ahead}
+                    onChange={setAhead}
+                    items={[
+                      ["this", t("Only this one")],
+                      ["ahead", t("This and the next")],
+                    ]}
+                  />
+                </Line>
+                <Hint>
+                  {ahead === "ahead"
+                    ? t("{name} renews for {amount} from now on.", { name: sub.name, amount: money(next, sub.currency) })
+                    : t("{name} still renews for {amount}.", { name: sub.name, amount: money(sub.amount, sub.currency) })}
+                </Hint>
+              </>
+            )}
+            <Line icon={<StickyNoteIcon />} label={t("Note")} htmlFor="renewal-note">
+              <span className={cn("flex items-center px-2", box)}>
+                <input id="renewal-note" name="note" autoComplete="off" value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("Optional, such as why it changed")} maxLength={500} className="h-[34px] w-full min-w-0 bg-transparent text-[14px] outline-none placeholder:text-muted-foreground" />
+              </span>
+            </Line>
+          </div>
+          <div className="sticky bottom-0 z-10 flex items-center gap-1.5 border-t border-rule bg-sheet px-5 py-3.5">
+            <span className="flex-1" />
+            <button type="button" className="btn ghost" onClick={onClose}>
+              {t("Close")}
+            </button>
+            <button type="submit" className="btn" disabled={!ready || busy}>
+              {busy && <Spinner className="size-3.5" />}
+              {t("Save")}
+            </button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
   )
 }

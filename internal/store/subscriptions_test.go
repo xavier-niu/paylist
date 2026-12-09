@@ -497,3 +497,160 @@ func TestRestoreRenewalEntry(t *testing.T) {
 		t.Errorf("id taken: %v %+v (taken %d)", err, back, taken[0].ID)
 	}
 }
+
+// A renewal confirmed wrongly can be put right, its entry with it; an entry
+// changed in the ledger takes its renewal along; and a ledger's renewals
+// read as one table, by year and by subscription.
+func TestUpdateRenewal(t *testing.T) {
+	ctx := context.Background()
+	st, u := newStore(t)
+	L := personal(t, st, u)
+	today := day(t, "2026-03-01")
+
+	nf, _ := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("Netflix"), Amount: ptr(68.0), NextDate: ptr("2025-12-15"), Type: ptr("Fun"), Card: ptr("Visa")}, today)
+	icloud, _ := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("iCloud"), Amount: ptr(6.0), NextDate: ptr("2026-01-10"), InLedger: ptr(false)}, today)
+	over, _, err := st.Renew(ctx, L, nf.ID, RenewInput{Amount: ptr(70.0)}, today) // Dec 15, overcharged
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.Renew(ctx, L, nf.ID, RenewInput{Skip: true}, today); err != nil { // Jan 15
+		t.Fatal(err)
+	}
+	if _, _, err := st.Renew(ctx, L, nf.ID, RenewInput{}, today); err != nil { // Feb 15
+		t.Fatal(err)
+	}
+	ic, _, _ := st.Renew(ctx, L, icloud.ID, RenewInput{}, today) // Jan 10, no entry
+
+	all, err := st.LedgerRenewals(ctx, L, RenewalFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range all {
+		got = append(got, r.Name+" "+r.DueDate+" "+r.Type+" "+r.Card)
+	}
+	if want := []string{"Netflix 2026-02-15 Fun Visa", "Netflix 2026-01-15 Fun ", "iCloud 2026-01-10  ", "Netflix 2025-12-15 Fun Visa"}; !slices.Equal(got, want) {
+		t.Fatalf("renewals: %q", got)
+	}
+	last, _ := st.LedgerRenewals(ctx, L, RenewalFilter{From: "2025-01-01", To: "2025-12-31"})
+	if len(last) != 1 || last[0].ID != over.ID {
+		t.Fatalf("2025: %+v", last)
+	}
+	if only, _ := st.LedgerRenewals(ctx, L, RenewalFilter{SubscriptionID: icloud.ID}); len(only) != 1 || only[0].ID != ic.ID {
+		t.Fatalf("iCloud's: %+v", only)
+	}
+	if ys, _ := st.RenewalYears(ctx, L); !slices.Equal(ys, []int{2026, 2025}) {
+		t.Fatalf("years: %v", ys)
+	}
+
+	// Put right: 68, and paid a day later. The entry follows, and both histories say so.
+	fixed, err := st.UpdateRenewal(ctx, L, nf.ID, over.ID, RenewalInput{Amount: ptr(68.0), Date: ptr("2025-12-16")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *fixed.Amount != 68 || fixed.Date != "2025-12-16" {
+		t.Fatalf("fixed: %+v", fixed)
+	}
+	e, _ := st.GetEntry(ctx, L, *over.EntryID)
+	if e.Amount != 68 || e.Date != "2025-12-16" {
+		t.Fatalf("its entry: %+v", e)
+	}
+	if h, _ := st.EntryHistory(ctx, L, e.ID); h[len(h)-1].Action != EntryChanged {
+		t.Errorf("entry history: %+v", h)
+	}
+	h, _ := st.SubscriptionHistory(ctx, L, nf.ID)
+	ev := h[len(h)-1]
+	if ev.Action != SubscriptionRenewalChanged || ev.Changes["due_date"][1] != "2025-12-15" || ev.Changes["paid"][0] != 70.0 || ev.Changes["paid"][1] != 68.0 {
+		t.Errorf("subscription history: %+v", ev)
+	}
+	// Feb's was at 70, what Dec's made its price; that price stays as it is.
+	if sb, _ := st.GetSubscription(ctx, L, nf.ID, today); sb.Paid != 68+70 || sb.Amount != 70 {
+		t.Errorf("what it came to: %+v", sb)
+	}
+
+	// Changed in the ledger: the renewal follows.
+	if _, err := st.UpdateEntry(ctx, L, e.ID, EntryInput{Amount: ptr(69.0)}); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := st.LedgerRenewals(ctx, L, RenewalFilter{From: "2025-01-01", To: "2025-12-31"}); *r[0].Amount != 69 {
+		t.Errorf("after the entry changed: %+v", r[0])
+	}
+	// A name alone changes nothing of the renewal, nor its history.
+	n := len(h)
+	if _, err := st.UpdateEntry(ctx, L, e.ID, EntryInput{Name: ptr("Netflix (Dec)")}); err != nil {
+		t.Fatal(err)
+	}
+	if h, _ := st.SubscriptionHistory(ctx, L, nf.ID); len(h) != n+1 {
+		t.Errorf("history after a rename: %d steps, want %d", len(h), n+1)
+	}
+
+	// Back to 68, with a note why, from now on: one step for the renewal (with its note), one for the price.
+	fixed, err = st.UpdateRenewal(ctx, L, nf.ID, over.ID, RenewalInput{Amount: ptr(68.0), Note: ptr("  Overcharged; refunded by mail "), FromNowOn: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fixed.Note != "Overcharged; refunded by mail" || *fixed.Amount != 68 {
+		t.Fatalf("with a note: %+v", fixed)
+	}
+	if sb, _ := st.GetSubscription(ctx, L, nf.ID, today); sb.Amount != 68 {
+		t.Errorf("from now on: %+v", sb)
+	}
+	h, _ = st.SubscriptionHistory(ctx, L, nf.ID)
+	if len(h) != n+3 {
+		t.Fatalf("history: %d steps, want %d", len(h), n+3)
+	}
+	if ev := h[len(h)-2]; ev.Action != SubscriptionRenewalChanged || ev.Changes["note"][1] != "Overcharged; refunded by mail" || ev.Changes["paid"][1] != 68.0 {
+		t.Errorf("the renewal's step: %+v", ev)
+	}
+	if ev := h[len(h)-1]; ev.Action != SubscriptionChanged || ev.Changes["amount"][0] != 70.0 || ev.Changes["amount"][1] != 68.0 {
+		t.Errorf("the price's step: %+v", ev)
+	}
+	// The note alone: a step of its own; the same again, none.
+	if r, _ := st.UpdateRenewal(ctx, L, nf.ID, over.ID, RenewalInput{Note: ptr("")}); r.Note != "" {
+		t.Errorf("note cleared: %+v", r)
+	}
+	if _, err := st.UpdateRenewal(ctx, L, nf.ID, over.ID, RenewalInput{Note: ptr(""), FromNowOn: true}); err != nil {
+		t.Fatal(err)
+	}
+	if h, _ := st.SubscriptionHistory(ctx, L, nf.ID); len(h) != n+4 || h[len(h)-1].Changes["note"][0] != "Overcharged; refunded by mail" {
+		t.Errorf("after the note alone: %d steps, want %d; %+v", len(h), n+4, h[len(h)-1])
+	}
+	if _, err := st.UpdateRenewal(ctx, L, nf.ID, over.ID, RenewalInput{Note: ptr(strings.Repeat("x", 501))}); err == nil {
+		t.Error("a note too long")
+	}
+
+	// From a balance: the renewal by itself; in another currency, kept beside it.
+	r, err := st.UpdateRenewal(ctx, L, icloud.ID, ic.ID, RenewalInput{Amount: ptr(43.5), OrigAmount: ptr(6.0), OrigCurrency: ptr("USD")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *r.Amount != 43.5 || r.OrigCurrency != "USD" || *r.OrigAmount != 6 || r.EntryID != nil {
+		t.Fatalf("iCloud's: %+v", r)
+	}
+	// Paid in USD, its subscription in CNY: no amount of its own to take from now on.
+	if _, err := st.UpdateRenewal(ctx, L, icloud.ID, ic.ID, RenewalInput{FromNowOn: true}); err != ErrNotInItsCurrency {
+		t.Errorf("from now on, in another currency: %v", err)
+	}
+	// Its amount alone clears what it was elsewhere.
+	if r, _ = st.UpdateRenewal(ctx, L, icloud.ID, ic.ID, RenewalInput{Amount: ptr(44.0)}); r.OrigCurrency != "" || r.OrigAmount != nil {
+		t.Fatalf("amount alone: %+v", r)
+	}
+
+	// Refused: a skipped one, below zero, another subscription's, another ledger's.
+	if _, err := st.UpdateRenewal(ctx, L, nf.ID, all[1].ID, RenewalInput{Amount: ptr(1.0)}); err != ErrRenewalSkipped {
+		t.Errorf("skipped: %v", err)
+	}
+	if _, err := st.UpdateRenewal(ctx, L, nf.ID, over.ID, RenewalInput{Amount: ptr(-1.0)}); err == nil {
+		t.Error("changed to below zero")
+	}
+	if _, err := st.UpdateRenewal(ctx, L, icloud.ID, over.ID, RenewalInput{Amount: ptr(1.0)}); err != ErrNotFound {
+		t.Errorf("another subscription's: %v", err)
+	}
+	other, _ := st.CreateLedger(ctx, u.ID, "Other", "CNY")
+	if _, err := st.UpdateRenewal(ctx, other.ID, nf.ID, over.ID, RenewalInput{Amount: ptr(1.0)}); err != ErrNotFound {
+		t.Errorf("another ledger's: %v", err)
+	}
+	if rs, _ := st.LedgerRenewals(ctx, other.ID, RenewalFilter{}); len(rs) != 0 {
+		t.Errorf("another ledger's list: %+v", rs)
+	}
+}

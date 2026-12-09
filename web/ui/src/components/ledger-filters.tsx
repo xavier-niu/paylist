@@ -3,7 +3,7 @@
 // per filter (Name contains…, Type is…, Amount between…, Date between…, Card
 // is…) and "+ Filter"; the sort line holds the sort and "Set to default".
 import { useState, type ReactNode } from "react"
-import { ArrowUpDownIcon, CalendarIcon, CheckIcon, ChevronDownIcon, CreditCardIcon, HashIcon, PlusIcon, TagIcon, Trash2Icon, TypeIcon, type LucideIcon } from "lucide-react"
+import { ArrowUpDownIcon, CalendarIcon, CheckIcon, ChevronDownIcon, CreditCardIcon, HashIcon, PlusIcon, SearchIcon, TagIcon, Trash2Icon, TypeIcon, type LucideIcon } from "lucide-react"
 
 import { DatePicker } from "@/components/date-picker"
 import { parseAmount } from "@/lib/amount"
@@ -66,8 +66,11 @@ export function isActive(f: Filter): boolean {
   }
 }
 
-/** Whether an entry passes every filter. */
-export function passes(e: Entry, filters: Filter[]): boolean {
+/** What a filter looks at: an entry's, or a renewal's as the Subscriptions page lists it. */
+export type Filterable = Pick<Entry, "name" | "type" | "card" | "amount" | "date">
+
+/** Whether an entry (or a renewal) passes every filter. */
+export function passes(e: Filterable, filters: Filter[]): boolean {
   return filters.every((f) => {
     if (!isActive(f)) return true
     switch (f.field) {
@@ -136,6 +139,46 @@ export function ToolbarToggle({ icon: Icon, label, count, on, active, onClick }:
         </span>
       )}
     </button>
+  )
+}
+
+/**
+ * Search: the toolbar's magnifier, opening into a field on hover (after a
+ * beat, so passing over it doesn't) or focus, and staying open while it holds
+ * text. The field eases open; its text fades in once there's room.
+ */
+export function ToolbarSearch({ id, value, onChange }: { id?: string; value: string; onChange: (v: string) => void }) {
+  return (
+      <label
+        title={t("Search")}
+        data-open={value !== "" || undefined}
+        className={cn(
+          "group/search flex h-8 w-8 shrink-0 cursor-text items-center overflow-hidden rounded-full bg-sheet pl-2 text-ink-2",
+          "shadow-[inset_0_0_0_1px_var(--rule-2)] transition-[width,background-color,box-shadow,color] duration-200 ease-[cubic-bezier(.32,.72,0,1)]",
+          "hover:w-52 hover:bg-wash hover:text-ink hover:shadow-[inset_0_0_0_1px_transparent] hover:delay-100 hover:duration-300",
+          "focus-within:w-52 focus-within:bg-sheet focus-within:text-ink focus-within:shadow-[inset_0_0_0_1.5px_var(--ink)] focus-within:delay-0 focus-within:duration-300",
+          "data-open:w-52 data-open:bg-wash data-open:shadow-[inset_0_0_0_1px_transparent]",
+          "motion-reduce:transition-none",
+        )}
+      >
+        <SearchIcon aria-hidden="true" className="size-4 shrink-0 transition-transform duration-300 ease-[cubic-bezier(.32,.72,0,1)] group-hover/search:scale-90 group-focus-within/search:scale-90" />
+        <input
+          id={id}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={(e) => e.key === "Escape" && (onChange(""), (e.target as HTMLInputElement).blur())}
+          placeholder={t("Search")}
+          aria-label={t("Search")}
+          className={cn(
+            "ml-2 h-full w-full min-w-0 bg-transparent pr-3 text-[14px] text-ink outline-none placeholder:text-ink-2",
+            "-translate-x-1.5 opacity-0 transition-[opacity,transform] duration-150 ease-out",
+            "group-hover/search:translate-x-0 group-hover/search:opacity-100 group-hover/search:delay-200 group-hover/search:duration-300",
+            "group-focus-within/search:translate-x-0 group-focus-within/search:opacity-100 group-focus-within/search:delay-100 group-focus-within/search:duration-300",
+            "group-data-open/search:translate-x-0 group-data-open/search:opacity-100",
+            "motion-reduce:transition-none",
+          )}
+        />
+      </label>
   )
 }
 

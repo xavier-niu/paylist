@@ -302,6 +302,13 @@
   .viz .bar { fill: var(--viz-series); }
   .viz .bar.soft { fill: var(--viz-soft); }
   .viz .bar.prev { fill: var(--viz-context); }
+  /* What a running month is expected to come to: a tinted column behind what it is so far. */
+  .viz .estimate-tint { fill: var(--viz-grid); }
+  .viz .estimate-stripe { stroke: var(--viz-text); stroke-width: 1.5; }
+  /* The same, as a legend's or a tooltip's swatch. */
+  .estimate-swatch {
+    background: repeating-linear-gradient(-45deg, var(--viz-text) 0 1.2px, var(--viz-grid) 1.2px 3.5px);
+  }
   .viz .avg { stroke: var(--viz-context); stroke-width: 1.5; stroke-dasharray: 4 3; shape-rendering: crispEdges; }
   .viz .spark { fill: none; stroke: var(--viz-context); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
   .viz .spark-dot { fill: var(--viz-series); stroke: var(--sheet); stroke-width: 1.5; }

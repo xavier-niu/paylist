@@ -307,7 +307,7 @@ func TestMCP(t *testing.T) {
 	}
 	defer s.Close()
 	tools, err := s.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 21 {
+	if err != nil || len(tools.Tools) != 22 {
 		t.Fatalf("tools: %v %v", tools, err)
 	}
 
@@ -336,7 +336,7 @@ func TestMCP(t *testing.T) {
 	stats, _ := callTool[store.Stats](t, s, "get_stats", map[string]any{"months": 3})
 	// Nothing before this month: no usual, and empty lists for it, not null.
 	if stats.Total != 34.5 || len(stats.ByCard) != 1 || stats.ByCard[0].Name != "Amex Gold" || len(stats.Monthly) != 3 ||
-		stats.AvgMonths != 0 || stats.TypeUsual == nil || stats.TypeAvg == nil {
+		stats.AvgMonths != 0 || stats.TypeUsual == nil || stats.TypeAvg == nil || stats.UsualDays == nil {
 		t.Errorf("stats: %+v", stats)
 	}
 	if months, _ := callTool[mcpMonthsOut](t, s, "list_months", map[string]any{}); len(months.Months) != 1 || months.Months[0].Month != month || months.Months[0].Total != 34.5 {
@@ -499,7 +499,7 @@ func TestPrefs(t *testing.T) {
 	e := newEnv(t)
 	c := e.signIn(t, "prefs@example.com")
 	p := decodeJSON[store.Prefs](t, e.do(t, c, "PUT", "/api/me/prefs", map[string]any{}))
-	if p.Currency != "CNY" || p.Theme != "system" || p.Language != "system" || p.LedgerOrder != "date-asc" {
+	if p.Currency != "CNY" || p.Theme != "system" || p.Language != "system" || p.LedgerOrder != "date-asc" || p.RenewalOrder != "date-asc" || p.PaceAgainst != "last" {
 		t.Errorf("defaults: %+v", p)
 	}
 	// Only what's sent changes, and only to something allowed.
@@ -510,6 +510,20 @@ func TestPrefs(t *testing.T) {
 	p = decodeJSON[store.Prefs](t, e.do(t, c, "PUT", "/api/me/prefs", map[string]any{"ledger_order": "sideways", "currency": "usd"}))
 	if p.LedgerOrder != "amount-desc" || p.Currency != "USD" {
 		t.Errorf("a bad order: %+v", p)
+	}
+	// What Overview's chart is drawn against: the month before, or the usual.
+	if p = decodeJSON[store.Prefs](t, e.do(t, c, "PUT", "/api/me/prefs", map[string]any{"pace_against": "usual"})); p.PaceAgainst != "usual" || p.LedgerOrder != "amount-desc" {
+		t.Errorf("against the usual: %+v", p)
+	}
+	if p = decodeJSON[store.Prefs](t, e.do(t, c, "PUT", "/api/me/prefs", map[string]any{"pace_against": "next year"})); p.PaceAgainst != "usual" {
+		t.Errorf("against nothing known: %+v", p)
+	}
+	// The Subscriptions page's sort, apart from the ledger's.
+	if p = decodeJSON[store.Prefs](t, e.do(t, c, "PUT", "/api/me/prefs", map[string]any{"renewal_order": "amount-desc"})); p.RenewalOrder != "amount-desc" || p.LedgerOrder != "amount-desc" {
+		t.Errorf("renewal order: %+v", p)
+	}
+	if p = decodeJSON[store.Prefs](t, e.do(t, c, "PUT", "/api/me/prefs", map[string]any{"renewal_order": "sideways"})); p.RenewalOrder != "amount-desc" {
+		t.Errorf("a bad renewal order: %+v", p)
 	}
 	// It comes back with the account.
 	me := decodeJSON[struct {
@@ -714,6 +728,27 @@ func TestSubscriptionsAPI(t *testing.T) {
 	rs := decodeJSON[[]store.Renewal](t, e.do(t, c, "GET", fmt.Sprintf("/api/subscriptions/%d/renewals", sb.ID), nil))
 	if len(rs) != 1 || *rs[0].Amount != 180 {
 		t.Errorf("renewals: %+v", rs)
+	}
+	// The Subscriptions page's month, and its download.
+	if tb := decodeJSON[renewalTable](t, e.do(t, c, "GET", "/api/renewals?month=2026-11", nil)); len(tb.Renewals) != 1 || tb.Renewals[0].Name != "Gym" {
+		t.Errorf("November's renewals: %+v", tb.Renewals)
+	}
+	// Put right: 170, with a note why, and from now on.
+	fixed := decodeJSON[store.LedgerRenewal](t, e.do(t, c, "PUT", fmt.Sprintf("/api/subscriptions/%d/renewals/%d", sb.ID, rs[0].ID), map[string]any{"amount": 170, "note": "Promo", "from_now_on": true}))
+	if *fixed.Amount != 170 || fixed.Note != "Promo" {
+		t.Errorf("put right: %+v", fixed)
+	}
+	if got := decodeJSON[subscriptionList](t, e.do(t, c, "GET", "/api/subscriptions?today=2026-11-30", nil)); got.Subscriptions[0].Amount != 170 {
+		t.Errorf("its price from now on: %+v", got.Subscriptions[0])
+	}
+	resp := e.do(t, c, "GET", "/api/renewals.csv?month=2026-11", nil)
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(body), "Subscription,Type,Amount,Paid on,Due,Card,Status") || !strings.Contains(string(body), "Gym,,170.00,2026-11-30,2026-11-30,,in the ledger,,,Promo") {
+		t.Errorf("renewals csv: %s", body)
+	}
+	if code := status(t, e.do(t, c, "GET", "/api/renewals.csv?month=November", nil)); code != 400 {
+		t.Errorf("a month that isn't one: %d", code)
 	}
 	r = decodeJSON[renewed](t, e.do(t, c, "POST", fmt.Sprintf("/api/subscriptions/%d/undo", sb.ID), map[string]any{}))
 	if r.Subscription.Amount != 200 || r.Subscription.NextDate != "2026-11-30" {

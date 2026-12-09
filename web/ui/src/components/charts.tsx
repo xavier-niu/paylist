@@ -1,5 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { CheckIcon, ChevronDownIcon } from "lucide-react"
 
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
 import { dateLabel } from "@/lib/api"
 import { lang, locale, t, tn } from "@/lib/i18n"
@@ -69,6 +71,8 @@ export interface Column {
   soft?: boolean // drawn in the de-emphasised step, so the current one stands out
   /** The same period before (last year's month), drawn as a lighter column beside it. */
   prev?: number
+  /** What it's expected to come to (a month still running): a pale, striped column behind it. */
+  estimate?: { value: number; label: string }
 }
 
 /**
@@ -99,7 +103,8 @@ export function ColumnChart({
 }) {
   const [ref, width] = useWidth<HTMLDivElement>()
   const [hover, setHover] = useState<number | null>(null)
-  const values = [...data.map((d) => d.value), ...(series ? data.map((d) => d.prev ?? 0) : []), average?.value ?? 0]
+  const hatch = useId()
+  const values = [...data.map((d) => d.value), ...(series ? data.map((d) => d.prev ?? 0) : []), ...data.map((d) => d.estimate?.value ?? 0), average?.value ?? 0]
   const ticks = niceTicks(Math.min(0, ...values), Math.max(0, ...values))
   const lo = ticks[0]
   const hi = ticks[ticks.length - 1]
@@ -121,6 +126,15 @@ export function ColumnChart({
     <div ref={ref} className="relative select-none [contain:inline-size]" onMouseLeave={() => setHover(null)}>
       {width > 0 && (
         <svg className="viz block" width={width} height={height} role="img" aria-label={label}>
+          {data.some((d) => d.estimate) && (
+            <defs>
+              {/* An estimate's fill: a pale tint, striped. */}
+              <pattern id={hatch} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                <rect width="6" height="6" className="estimate-tint" />
+                <line x1="0" y1="0" x2="0" y2="6" className="estimate-stripe" />
+              </pattern>
+            </defs>
+          )}
           {ticks.map((t, i) => (
             <g key={t}>
               <line className={t === 0 ? "baseline" : "grid"} x1={pad.left} x2={width - pad.right} y1={Math.round(y(t)) + 0.5} y2={Math.round(y(t)) + 0.5} />
@@ -133,13 +147,25 @@ export function ColumnChart({
               // The period before, on the left of the pair.
               <path key={"p" + d.key} className="bar prev" d={columnPath(pad.left + band * i + band / 2 - barW - 1, barW, y0, y(d.prev ?? 0))} />
             ))}
-          {data.map((d, i) => (
-            <path
-              key={d.key}
-              className={cn("bar", d.soft && hover !== i && "soft")}
-              d={columnPath(series ? pad.left + band * i + band / 2 + 1 : pad.left + band * i + (band - barW) / 2, barW, y0, y(d.value))}
-            />
-          ))}
+          {data.map((d, i) => {
+            if (d.estimate && !series) {
+              // What it's expected to come to behind it, striped; what it is so far over it.
+              const x = pad.left + band * i + (band - barW) / 2
+              return (
+                <g key={d.key}>
+                  <path className="bar estimate" style={{ fill: `url(#${CSS.escape(hatch)})` }} d={columnPath(x, barW, y0, y(d.estimate.value))} />
+                  <path className={cn("bar", d.soft && hover !== i && "soft")} d={columnPath(x, barW, y0, y(d.value))} />
+                </g>
+              )
+            }
+            return (
+              <path
+                key={d.key}
+                className={cn("bar", d.soft && hover !== i && "soft")}
+                d={columnPath(series ? pad.left + band * i + band / 2 + 1 : pad.left + band * i + (band - barW) / 2, barW, y0, y(d.value))}
+              />
+            )
+          })}
           {average && average.value > 0 && (
             <g>
               <line className="avg" x1={pad.left} x2={width - pad.right} y1={Math.round(y(average.value)) + 0.5} y2={Math.round(y(average.value)) + 0.5} />
@@ -157,7 +183,7 @@ export function ColumnChart({
         </svg>
       )}
       {h && (
-        <Tooltip x={pad.left + band * hover! + band / 2} y={y(Math.max(h.value, h.prev ?? 0, 0))} width={width}>
+        <Tooltip x={pad.left + band * hover! + band / 2} y={y(Math.max(h.value, h.prev ?? 0, h.estimate?.value ?? 0, 0))} width={width}>
           {series ? (
             <>
               <div className="text-muted-foreground">{h.label}</div>
@@ -168,6 +194,9 @@ export function ColumnChart({
             <>
               <div className="figure text-[13px] font-semibold text-foreground">{format(h.value)}</div>
               <div className="text-muted-foreground">{h.label}{h.detail ? ` · ${h.detail}` : ""}</div>
+              {h.estimate && (
+                <div className="mt-1 flex items-center gap-2"><span className="size-2 rounded-[2px] estimate-swatch" /><span className="figure font-semibold text-foreground">{format(h.estimate.value)}</span><span className="text-muted-foreground">{h.estimate.label}</span></div>
+              )}
             </>
           )}
         </Tooltip>
@@ -224,6 +253,7 @@ export function PaceChart({
   labels,
   compact,
   height: fixedHeight,
+  choices,
 }: {
   current: number[] // cumulative totals for each day of the month
   previous: number[] // cumulative totals for every day of the month before
@@ -236,6 +266,11 @@ export function PaceChart({
   compact?: { start: string; end: string }
   /** The chart's height; by default 150 compact, 250 otherwise. */
   height?: number
+  /**
+   * What the line drawn against it could be (the month before, the usual):
+   * in the legend, each a button, the one drawn (labels[1]'s) picked.
+   */
+  choices?: { key: string; label: string; picked: boolean; onPick: () => void }[]
 }) {
   const [ref, width] = useWidth<HTMLDivElement>()
   const [hover, setHover] = useState<number | null>(null)
@@ -256,6 +291,7 @@ export function PaceChart({
   const area = cur.length > 1 ? `${path(cur)}L${x(cur.length - 1)},${y(0)}L${x(0)},${y(0)}Z` : ""
   const dayTicks = [0, 6, 13, 20, 27].filter((d) => d < days)
   const endX = cur.length ? x(cur.length - 1) : 0
+  const contextSwatch = compact ? "w-4 border-t-[1.5px] border-dashed border-[var(--viz-context)]" : "h-0.5 w-4 rounded bg-[var(--viz-context)]"
 
   const onMove = (e: React.MouseEvent<SVGRectElement>) => {
     const rect = e.currentTarget.getBoundingClientRect()
@@ -267,7 +303,32 @@ export function PaceChart({
     <div>
       <div className="mb-2 flex flex-wrap items-center gap-4 text-[12px] text-ink-2">
         <span className="flex items-center gap-1.5"><span className="h-0.5 w-4 rounded bg-[var(--viz-series)]" /> {labels[0]}</span>
-        <span className="flex items-center gap-1.5"><span className={compact ? "w-4 border-t-[1.5px] border-dashed border-[var(--viz-context)]" : "h-0.5 w-4 rounded bg-[var(--viz-context)]"} /> {labels[1]}</span>
+        {choices && choices.length > 1 ? (
+          // The line drawn against it, in the legend: a menu of what it could be.
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={t("Compare with: {what}", { what: labels[1] })}
+                className="-mx-1 flex items-center gap-1.5 rounded-md px-1 py-0.5 outline-none hover:bg-wash hover:text-ink focus-visible:ring-2 focus-visible:ring-ink/25 data-[state=open]:bg-wash data-[state=open]:text-ink"
+              >
+                <span className={contextSwatch} /> {labels[1]}
+                <ChevronDownIcon aria-hidden="true" className="size-3 opacity-70" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-auto min-w-40 rounded-[12px] border border-rule-2 shadow-[0_16px_48px_rgb(0_0_0/.18)] ring-0">
+              <DropdownMenuLabel className="text-[12px] font-normal text-ink-2">{t("Compare with")}</DropdownMenuLabel>
+              {choices.map((c) => (
+                <DropdownMenuItem key={c.key} onSelect={c.onPick}>
+                  <span className="flex-1">{c.label}</span>
+                  {c.picked && <CheckIcon aria-hidden="true" className="size-3.5" />}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          previous.length > 0 && <span className="flex items-center gap-1.5"><span className={contextSwatch} /> {labels[1]}</span>
+        )}
       </div>
       <div ref={ref} className="relative select-none [contain:inline-size]" onMouseLeave={() => setHover(null)}>
         {width > 0 && (
@@ -437,7 +498,7 @@ type Part = { name: string; color: string; total: number; count: number }
 type Slice = Part & { others?: string[] }
 
 // A donut shows its largest groups and the rest as one, Others, until Show all.
-const TOP = 5
+const TOP = 4
 const OTHERS = "\u0000others" // the Others slice's key: no group's name
 
 /** A group picked in a donut. */

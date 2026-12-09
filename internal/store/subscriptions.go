@@ -109,6 +109,7 @@ type Renewal struct {
 	OrigCurrency   string   `json:"orig_currency,omitempty"`
 	EntryID        *int64   `json:"entry_id,omitempty"`
 	Skipped        bool     `json:"skipped,omitempty"`
+	Note           string   `json:"note,omitempty"`
 	CreatedAt      string   `json:"created_at"`
 }
 
@@ -467,12 +468,12 @@ func (s *Store) DeleteSubscription(ctx context.Context, ledgerID, id int64) erro
 	return nil
 }
 
-const renewalCols = `r.id, r.subscription_id, r.due_date, r.date, r.amount, r.orig_amount, r.orig_currency, r.entry_id, r.skipped, r.created_at`
+const renewalCols = `r.id, r.subscription_id, r.due_date, r.date, r.amount, r.orig_amount, r.orig_currency, r.entry_id, r.skipped, r.note, r.created_at`
 
 func scanRenewal(row interface{ Scan(...any) error }) (*Renewal, error) {
 	var rn Renewal
 	var amount, orig, entry sql.NullInt64
-	if err := row.Scan(&rn.ID, &rn.SubscriptionID, &rn.DueDate, &rn.Date, &amount, &orig, &rn.OrigCurrency, &entry, &rn.Skipped, &rn.CreatedAt); err != nil {
+	if err := row.Scan(&rn.ID, &rn.SubscriptionID, &rn.DueDate, &rn.Date, &amount, &orig, &rn.OrigCurrency, &entry, &rn.Skipped, &rn.Note, &rn.CreatedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}

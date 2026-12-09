@@ -45,6 +45,11 @@ type Stats struct {
 	TypeUsual   []GroupTotal `json:"type_usual"`
 	AvgToDate   float64      `json:"avg_to_date"`
 	TypeAvg     []GroupTotal `json:"type_avg"`
+	// The usual month day by day: for each day of Month, the median of those
+	// months' spending from their first day up to that day (a shorter month's
+	// whole, past its last), so UsualDays[CompareDay-1] is UsualToDate. Empty
+	// without such months.
+	UsualDays []float64 `json:"usual_days"`
 	// Each of those months' total, newest first: what the usual is the median of.
 	UsualTotals []float64 `json:"-"`
 	// ByType counted like ToDate: up to CompareDay, or the whole month.
@@ -251,8 +256,8 @@ func (s *Store) GetStats(ctx context.Context, ledgerID int64, month string, mont
 // by type: over the UsualMonths months before it, or those since the ledger's
 // first entry, each up to st.CompareDay (or its last day, when shorter) when
 // that's set.
-func (s *Store) usual(ctx context.Context, ledgerID int64, start time.Time, st *Stats, byType func(from, to string) ([]GroupTotal, error)) error {
-	st.TypeUsual, st.TypeAvg = []GroupTotal{}, []GroupTotal{}
+func (s *Store) usual(ctx context.Context, ledgerID int64, start time.Time, st *Stats, byType func(from, to string) ([]GroupTotal, error)) (err error) {
+	st.TypeUsual, st.TypeAvg, st.UsualDays = []GroupTotal{}, []GroupTotal{}, []float64{}
 	var firstDate sql.NullString
 	if err := s.db.QueryRowContext(ctx, `SELECT MIN(date) FROM entries WHERE ledger_id = ?`, ledgerID).Scan(&firstDate); err != nil {
 		return err
@@ -307,6 +312,9 @@ func (s *Store) usual(ctx context.Context, ledgerID int64, start time.Time, st *
 	}
 	st.AvgMonths = n
 	st.UsualToDate = Median(st.UsualTotals)
+	if st.UsualDays, err = s.usualDays(ctx, ledgerID, start, n); err != nil {
+		return err
+	}
 	st.AvgToDate = mean(st.UsualTotals)
 	for _, name := range order {
 		ts := types[name]
@@ -382,6 +390,56 @@ func CappedMean(values []float64, times float64) float64 {
 		capped[i] = math.Max(-limit, math.Min(v, limit))
 	}
 	return mean(capped)
+}
+
+// usualDays is the usual month day by day: for each day of the month that
+// starts at start, the median of the n months before's spending up to that
+// day (each one's whole, past its last day).
+func (s *Store) usualDays(ctx context.Context, ledgerID int64, start time.Time, n int) ([]float64, error) {
+	first := start.AddDate(0, -n, 0)
+	rows, err := s.db.QueryContext(ctx, `SELECT date, SUM(amount) FROM entries WHERE ledger_id = ? AND date BETWEEN ? AND ? GROUP BY date`,
+		ledgerID, first.Format(dateLayout), start.AddDate(0, 0, -1).Format(dateLayout))
+	if err != nil {
+		return nil, err
+	}
+	byDay := map[string]int64{}
+	for rows.Next() {
+		var d string
+		var cents int64
+		if err := rows.Scan(&d, &cents); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		byDay[d] = cents
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Each month's running total, day by day, carried on past its last day.
+	days := start.AddDate(0, 1, -1).Day()
+	running := make([][]float64, n)
+	for i := range running {
+		ms := start.AddDate(0, -(i + 1), 0)
+		last := ms.AddDate(0, 1, -1).Day()
+		var cents int64
+		running[i] = make([]float64, days)
+		for d := 1; d <= days; d++ {
+			if d <= last {
+				cents += byDay[ms.AddDate(0, 0, d-1).Format(dateLayout)]
+			}
+			running[i][d-1] = fromCents(cents)
+		}
+	}
+	out := make([]float64, days)
+	col := make([]float64, n)
+	for d := range out {
+		for i := range running {
+			col[i] = running[i][d]
+		}
+		out[d] = Median(col)
+	}
+	return out, nil
 }
 
 // Median is the middle of the values (the mean of the two middle ones, for

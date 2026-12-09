@@ -336,6 +336,8 @@ var migrations = []string{
 		deleted_at TEXT NOT NULL
 	);
 	CREATE INDEX deleted_entries_at ON deleted_entries(deleted_at);`,
+	// A renewal's note, such as why what it came to was put right.
+	`ALTER TABLE subscription_renewals ADD COLUMN note TEXT NOT NULL DEFAULT '';`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

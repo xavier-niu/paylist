@@ -203,6 +203,76 @@ func TestMCPSubscriptions(t *testing.T) {
 	if list.Month.Spending != 68 || list.Month.FromSubscriptions != 68 || len(list.Ahead) != 12 {
 		t.Errorf("spending %v, from subscriptions %v, %d months ahead", list.Month.Spending, list.Month.FromSubscriptions, len(list.Ahead))
 	}
+	// The ledger's renewals, across its subscriptions, the latest first: Spotify's (Nov 20), Netflix's (Nov 2).
+	rt, msg := callTool[renewalTable](t, s, "list_renewals", map[string]any{"year": "2026"})
+	if msg != "" || len(rt.Renewals) != 2 || rt.Renewals[0].Name != "Spotify" || rt.Renewals[1].Name != "Netflix" || rt.Renewals[1].Card != "Visa" || len(rt.Years) != 1 || rt.Years[0] != 2026 {
+		t.Fatalf("list_renewals: %s %+v", msg, rt)
+	}
+	if rt, _ = callTool[renewalTable](t, s, "list_renewals", map[string]any{"year": "2025"}); len(rt.Renewals) != 0 {
+		t.Errorf("2025's: %+v", rt.Renewals)
+	}
+	if rt, _ = callTool[renewalTable](t, s, "list_renewals", map[string]any{"subscription": nf}); len(rt.Renewals) != 1 {
+		t.Errorf("Netflix's: %+v", rt.Renewals)
+	}
+	if _, msg := callTool[renewalTable](t, s, "list_renewals", map[string]any{"year": "last"}); msg == "" {
+		t.Error("a year that isn't one: no error")
+	}
+	// A month's, as the Subscriptions page shows it: November's both; October's none.
+	if nov, msg := callTool[renewalTable](t, s, "list_renewals", map[string]any{"month": "2026-11"}); msg != "" || len(nov.Renewals) != 2 {
+		t.Errorf("November's: %s %+v", msg, nov.Renewals)
+	}
+	if oct, _ := callTool[renewalTable](t, s, "list_renewals", map[string]any{"month": "2026-10"}); len(oct.Renewals) != 0 {
+		t.Errorf("October's: %+v", oct.Renewals)
+	}
+	for _, bad := range []map[string]any{{"month": "2026-13"}, {"month": "2026-11", "year": "2026"}} {
+		if _, msg := callTool[renewalTable](t, s, "list_renewals", bad); msg == "" {
+			t.Errorf("%v: no error", bad)
+		}
+	}
+	// Netflix's was 66, really, paid on Nov 3: its entry follows; the subscription's amount stays.
+	nfRenewal := rt.Renewals[0].ID
+	r, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": nf, "action": "change", "renewal_id": nfRenewal, "amount": 66, "date": "2026-11-03"})
+	if msg != "" || *r.Renewal.Amount != 66 || r.Renewal.Date != "2026-11-03" || r.Subscription.Amount != 68 {
+		t.Fatalf("change: %s %+v", msg, r)
+	}
+	if entries, _ = callTool[mcpListOut](t, s, "list_entries", map[string]any{"month": "2026-11"}); entries.Entries[0].Amount != 66 || entries.Entries[0].Date != "2026-11-03" {
+		t.Errorf("its entry after the change: %+v", entries.Entries[0])
+	}
+	if h, _ := callTool[mcpHistoryOut](t, s, "get_history", map[string]any{"subscription": nf}); h.Events[len(h.Events)-1].Action != "renewal_changed" {
+		t.Errorf("history after the change: %+v", h.Events)
+	}
+	// Its entry put back to 68 in the ledger: the renewal follows.
+	if _, msg := callTool[store.Entry](t, s, "update_entry", map[string]any{"id": *r.Renewal.EntryID, "amount": 68}); msg != "" {
+		t.Fatalf("update_entry: %s", msg)
+	}
+	if rt, _ = callTool[renewalTable](t, s, "list_renewals", map[string]any{"subscription": nf}); *rt.Renewals[0].Amount != 68 {
+		t.Errorf("the renewal after its entry changed: %+v", rt.Renewals[0])
+	}
+	// Spotify's was 9 USD: at Nov 20's rate, 60.10, the 9 USD kept.
+	r, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": sp, "action": "change", "renewal_id": list.Renewals[0].ID, "amount": 9})
+	if msg != "" || *r.Renewal.Amount != 60.1 || *r.Renewal.OrigAmount != 9 || r.Renewal.OrigCurrency != "USD" {
+		t.Fatalf("change in USD: %s %+v", msg, r.Renewal)
+	}
+	if _, msg := callTool[renewed](t, s, "renew_subscription", map[string]any{"id": sp, "action": "change", "amount": 9}); !strings.Contains(msg, "renewal_id") {
+		t.Errorf("change without renewal_id: %q", msg)
+	}
+	if _, msg := callTool[renewed](t, s, "renew_subscription", map[string]any{"id": sp, "action": "change", "renewal_id": nfRenewal, "amount": 9}); !strings.Contains(msg, "list_renewals") {
+		t.Errorf("another subscription's renewal: %q", msg)
+	}
+	callTool[renewed](t, s, "renew_subscription", map[string]any{"id": sp, "action": "change", "renewal_id": list.Renewals[0].ID, "amount": 10})
+	// 9 USD from now on, with a note why: Spotify's price becomes 9 USD (and is put back after).
+	was := r.Subscription.Amount
+	r, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": sp, "action": "change", "renewal_id": list.Renewals[0].ID, "amount": 9, "note": "Price went down", "from_now_on": true})
+	if msg != "" || r.Renewal.Note != "Price went down" || r.Subscription.Amount != 9 {
+		t.Fatalf("change from now on: %s %+v %+v", msg, r.Renewal, r.Subscription)
+	}
+	if rt, _ = callTool[renewalTable](t, s, "list_renewals", map[string]any{"subscription": sp}); rt.Renewals[0].Note != "Price went down" {
+		t.Errorf("its note in list_renewals: %+v", rt.Renewals[0])
+	}
+	if sb, _ := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "update", "id": sp, "amount": was}); sb.Subscription.Amount != was {
+		t.Errorf("its price put back: %+v", sb.Subscription)
+	}
+
 	// Netflix again on Nov 30, up to 72: the month's trend (at the prices they have now, as monthly is) and the change.
 	if r, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": nf, "amount": 72}); msg != "" || r.Subscription.Amount != 72 {
 		t.Fatalf("renew at a new price: %s %+v", msg, r)
@@ -258,7 +328,7 @@ func TestMCPSubscriptions(t *testing.T) {
 	if l, msg := callTool[mcpManageLedgerOut](t, s, "manage_ledger", map[string]any{"action": "subscriptions", "subscriptions": "off"}); msg != "" || l.Ledger == nil || !l.Ledger.SubscriptionsOff {
 		t.Fatalf("turn off: %s %+v", msg, l.Ledger)
 	}
-	if tools, err := connect().ListTools(t.Context(), nil); err != nil || len(tools.Tools) != 21 {
+	if tools, err := connect().ListTools(t.Context(), nil); err != nil || len(tools.Tools) != 22 {
 		t.Errorf("tools with subscriptions off: %d %v", len(tools.Tools), err)
 	}
 	if _, msg := callTool[mcpSubsOut](t, s, "list_subscriptions", map[string]any{}); !strings.Contains(msg, "turned off") {

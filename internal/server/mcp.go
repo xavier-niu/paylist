@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,7 +32,7 @@ const mcpInstructions = `Paylist is the user's personal spending ledger. Each en
 
 Read it with list_entries (one month, a date range, a type, a card or a name), get_stats (a month's totals by day, by type and by card, against the usual and the year before, and the months before), list_months (every month with entries) and get_history (who created or changed an entry, and what; or a subscription's history). Change it with add_entries (several at once), update_entry and delete_entries (whose restore brings back entries deleted, or refunded in full, in the last 30 days). list_options shows the types and cards, with when each was last used; manage_option creates, renames, recolors, deletes or reorders them. manage_ledger makes a ledger, or renames, re-currencies, deletes or leaves one, or turns its subscriptions on or off; ledger_people shows who has one, and its owner shares it. channels sets up where the user is sent messages (webhooks, Slack, …); ledger_reports sets which of a ledger's reports (daily, weekly, monthly: a brief note on spending against the usual; and reminders of subscriptions renewing) they get on them, and when, and previews or sends one.
 
-A ledger also keeps subscriptions: what is paid for every so many days, weeks, months or years, with when each renews next. list_subscriptions shows them, what they come to a month, what they're expected to renew for in the months ahead, and with a month, how much of its spending they were, its renewals and how they moved over the year up to it (what they came to a month in each month, and the prices that changed); manage_subscription adds, changes, cancels, resumes or deletes one. A renewal is never recorded by itself: when one comes (due), confirm it with renew_subscription once the user says it was paid (with the date and amount it actually was), skip it, or undo the last. Confirming adds an entry to the ledger, unless it was paid from a balance (an app store's, a wallet's) whose top-up is in the ledger already: then only the renewal is recorded. A monthly one renews on the same day each month, or a shorter month's last day. A renewal's entry is an ordinary entry named after its subscription: when part of it is paid back (by an employer, say), take that off it with refund. (A ledger's owner can turn its subscriptions off, in Paylist or with manage_ledger: then these tools refuse that ledger, and its reminders stop; what it kept stays.)
+A ledger also keeps subscriptions: what is paid for every so many days, weeks, months or years, with when each renews next. list_subscriptions shows them, what they come to a month, what they're expected to renew for in the months ahead, and with a month, how much of its spending they were, its renewals and how they moved over the year up to it (what they came to a month in each month, and the prices that changed); manage_subscription adds, changes, cancels, resumes or deletes one. A renewal is never recorded by itself: when one comes (due), confirm it with renew_subscription once the user says it was paid (with the date and amount it actually was), skip it, or undo the last. list_renewals lists the renewals confirmed so far across the ledger's subscriptions, by month, by year or by subscription; one charged wrongly, however long ago, is put right with renew_subscription's change, which changes its entry too, can note why, and, when the user says so (from_now_on), makes it the subscription's amount for the renewals after. Confirming adds an entry to the ledger, unless it was paid from a balance (an app store's, a wallet's) whose top-up is in the ledger already: then only the renewal is recorded. A monthly one renews on the same day each month, or a shorter month's last day. A renewal's entry is an ordinary entry named after its subscription: when part of it is paid back (by an employer, say), take that off it with refund. (A ledger's owner can turn its subscriptions off, in Paylist or with manage_ledger: then these tools refuse that ledger, and its reminders stop; what it kept stays.)
 
 Amounts are in the ledger's currency. For one paid in another, give add_entries, update_entry or refund its currency: it's converted at that day's rate (get_exchange_rate shows rates) and what was paid is kept beside it. When adding entries, reuse an existing type and card whose name fits before making new ones; when the user names something without its amount, type or card, suggest_entries shows how it was entered before. For a refund, use refund: it deletes the purchase it undoes, takes part off one picked by id, or records the refund as a negative amount when none matches (suggest_entries with refunds finds the names of refunds recorded so before). Delete only what the user asked to delete.`
 
@@ -226,16 +227,82 @@ type mcpManageSubOut struct {
 }
 
 type mcpRenewIn struct {
-	Ledger   string   `json:"ledger,omitempty" jsonschema:"the ledger, by name or id (list_ledgers shows them); the one last open in Paylist when left out"`
-	ID       int64    `json:"id" jsonschema:"the subscription's id, from list_subscriptions"`
-	Action   string   `json:"action,omitempty" jsonschema:"confirm (the default): its next renewal was paid; skip: it wasn't charged this time; undo: take back its latest renewal, confirmed or skipped (deleting the entry it added)"`
-	Date     string   `json:"date,omitempty" jsonschema:"confirm: when it was paid, YYYY-MM-DD; the day it was due when left out"`
-	Amount   *float64 `json:"amount,omitempty" jsonschema:"confirm: what was paid, in currency; the subscription's amount when left out. It becomes the subscription's amount, for the renewals after"`
-	Currency string   `json:"currency,omitempty" jsonschema:"confirm: the currency amount is in; the subscription's when left out. Another than the ledger's is converted at the date's rate, and what was paid kept beside it; if no rate can be found, give the amount in the ledger's currency"`
-	InLedger *bool    `json:"in_ledger,omitempty" jsonschema:"confirm: whether it adds an entry to the ledger; the subscription's setting when left out (false: paid from a balance)"`
-	Type     *string  `json:"type,omitempty" jsonschema:"confirm: the entry's type; the subscription's when left out"`
-	Card     *string  `json:"card,omitempty" jsonschema:"confirm: the entry's card; the subscription's when left out"`
-	NextDate string   `json:"next_date,omitempty" jsonschema:"confirm or skip: when it renews after, YYYY-MM-DD; the subscription's following date when left out (the same day of the month, or a shorter month's last)"`
+	Ledger    string   `json:"ledger,omitempty" jsonschema:"the ledger, by name or id (list_ledgers shows them); the one last open in Paylist when left out"`
+	ID        int64    `json:"id" jsonschema:"the subscription's id, from list_subscriptions"`
+	Action    string   `json:"action,omitempty" jsonschema:"confirm (the default): its next renewal was paid; skip: it wasn't charged this time; undo: take back its latest renewal, confirmed or skipped (deleting the entry it added); change: put right a renewal confirmed before (renewal_id), any one, however old: when it was paid, what it came to"`
+	RenewalID int64    `json:"renewal_id,omitempty" jsonschema:"change: the renewal's id, from list_renewals (or list_subscriptions with id)"`
+	Date      string   `json:"date,omitempty" jsonschema:"confirm: when it was paid, YYYY-MM-DD; the day it was due when left out. change: when it was paid, unchanged when left out"`
+	Amount    *float64 `json:"amount,omitempty" jsonschema:"confirm: what was paid, in currency; the subscription's amount when left out. It becomes the subscription's amount, for the renewals after. change: what it really came to, in currency; unchanged when left out (the subscription's amount stays as it is, unless from_now_on)"`
+	Currency  string   `json:"currency,omitempty" jsonschema:"confirm or change: the currency amount is in; the subscription's when left out. Another than the ledger's is converted at the date's rate, and what was paid kept beside it; if no rate can be found, give the amount in the ledger's currency"`
+	InLedger  *bool    `json:"in_ledger,omitempty" jsonschema:"confirm: whether it adds an entry to the ledger; the subscription's setting when left out (false: paid from a balance)"`
+	Type      *string  `json:"type,omitempty" jsonschema:"confirm: the entry's type; the subscription's when left out"`
+	Card      *string  `json:"card,omitempty" jsonschema:"confirm: the entry's card; the subscription's when left out"`
+	NextDate  string   `json:"next_date,omitempty" jsonschema:"confirm or skip: when it renews after, YYYY-MM-DD; the subscription's following date when left out (the same day of the month, or a shorter month's last)"`
+	Note      *string  `json:"note,omitempty" jsonschema:"change: the renewal's note, such as why it was put right (up to 500 characters); unchanged when left out, empty to clear it"`
+	FromNowOn bool     `json:"from_now_on,omitempty" jsonschema:"change: true makes what this renewal came to (in the subscription's currency) the subscription's amount, for the renewals after; false or left out: only this renewal changes. Ask the user which they mean"`
+}
+
+type mcpRenewalsIn struct {
+	Ledger       string `json:"ledger,omitempty" jsonschema:"the ledger, by name or id (list_ledgers shows them); the one last open in Paylist when left out"`
+	Year         string `json:"year,omitempty" jsonschema:"only those of a year, YYYY, by when each was paid (or due, for one skipped); every year when neither year nor month is given"`
+	Month        string `json:"month,omitempty" jsonschema:"only those of a month, YYYY-MM, by when each was paid (or due, for one skipped), as Paylist's Subscriptions page shows a month; instead of year"`
+	Subscription int64  `json:"subscription,omitempty" jsonschema:"only one subscription's, by its id from list_subscriptions"`
+}
+
+// errNoRenewal is a change asked of a renewal the subscription doesn't have.
+var errNoRenewal = errors.New("no such renewal")
+
+// mcpChangeRenewal puts right a confirmed renewal: its date, and its amount
+// in the currency given (converted at the date's rate).
+func (s *Server) mcpChangeRenewal(ctx context.Context, l *store.Ledger, in mcpRenewIn, today time.Time) (*store.Renewal, *store.Subscription, error) {
+	sb, err := s.opts.Store.GetSubscription(ctx, l.ID, in.ID, today)
+	if err != nil {
+		return nil, nil, err
+	}
+	if in.RenewalID == 0 {
+		return nil, nil, errors.New("say which renewal to change: renewal_id, from list_renewals")
+	}
+	rs, err := s.opts.Store.LedgerRenewals(ctx, l.ID, store.RenewalFilter{SubscriptionID: sb.ID})
+	if err != nil {
+		return nil, nil, err
+	}
+	i := slices.IndexFunc(rs, func(r store.LedgerRenewal) bool { return r.ID == in.RenewalID })
+	if i < 0 {
+		return nil, nil, errNoRenewal
+	}
+	ri := store.RenewalInput{Note: in.Note, FromNowOn: in.FromNowOn}
+	date := strings.TrimSpace(in.Date)
+	if date != "" {
+		ri.Date = &date
+	}
+	if in.Amount != nil {
+		cur := sb.Currency
+		if c := strings.TrimSpace(in.Currency); c != "" {
+			cur = strings.ToUpper(c)
+		}
+		// At the rate of the day it was paid: the one given, else the renewal's own.
+		if date == "" {
+			date = rs[i].Date
+		}
+		v, orig, origCur, err := s.inLedgerCurrency(ctx, l, cur, *in.Amount, date)
+		if err != nil {
+			return nil, nil, err
+		}
+		none := ""
+		if origCur == nil {
+			origCur = &none
+		}
+		ri.Amount, ri.OrigAmount, ri.OrigCurrency = &v, orig, origCur
+	}
+	rn, err := s.opts.Store.UpdateRenewal(ctx, l.ID, sb.ID, in.RenewalID, ri)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil, errNoRenewal
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	sb, err = s.opts.Store.GetSubscription(ctx, l.ID, sb.ID, today)
+	return &rn.Renewal, sb, err
 }
 
 // mcpLedgerIn is a tool's input that is only which ledger.
@@ -389,8 +456,9 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "update_entry",
-		Description: "Change an entry of the spending ledger: only the fields given change. An empty type or card clears it.",
+		Name: "update_entry",
+		Description: "Change an entry of the spending ledger: only the fields given change. An empty type or card clears it. " +
+			"One a subscription's renewal added (its subscription set) takes that renewal along: a new amount or date is the renewal's too.",
 		Annotations: &mcp.ToolAnnotations{Title: "Update an entry", DestructiveHint: &yes, IdempotentHint: true, OpenWorldHint: &no},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in mcpUpdateIn) (*mcp.CallToolResult, store.Entry, error) {
 		ctx, l, err := ledger(ctx, req, in.Ledger, true)
@@ -545,7 +613,7 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 		Description: "Spending statistics for a month (the current one by default): its total, count, daily average, " +
 			"every day's total, totals by type and by card, the totals of the months before it, and each type's total in each of those months (type_monthly). " +
 			"For month over month, compare to_date with prev_to_date: in the current month they cover day 1 to compare_day of each month; otherwise the whole months. " +
-			"For what's unusual, compare to_date with usual_to_date, and by_type_to_date with type_usual: the usual month, the median of the avg_months months before, counted the same way, which a month far off the others doesn't move. " +
+			"For what's unusual, compare to_date with usual_to_date, and by_type_to_date with type_usual: the usual month, the median of the avg_months months before, counted the same way, which a month far off the others doesn't move; usual_days is that usual month day by day (each day's running total, as Paylist draws it beside this month's). " +
 			"avg_to_date and type_avg are the same months' average, which such a month lifts: well above the usual, some months were far above the rest. " +
 			"In type_usual and type_avg, months is how many of them a type was spent in; one in fewer than half of them (a bill paid every few months) has a usual of 0, and comes and goes. " +
 			"year has the month's year: its total and count, to_date against prev_to_date (up to compare_date, against the same day a year earlier, in the current year), every month of it and of the year before, and its totals by type.",
@@ -674,6 +742,31 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
+		Name: "list_renewals",
+		Description: "The ledger's renewals across its subscriptions, as Paylist's Subscriptions page shows them, the latest first: each one's subscription (name and subscription_id), when it was due and when paid, " +
+			"what it came to in the ledger's currency (and in another, when it was), the entry it added (none when paid from a balance, or deleted since) with that entry's type and card, or skipped. " +
+			"Optionally only a month's or a year's (by when each was paid), or one subscription's. With the years the ledger has renewals in. To find one charged wrongly and put it right with renew_subscription's change. Only those confirmed (or skipped): a month's still to come, waiting to be confirmed or not due yet, are list_subscriptions' with that month, as the Subscriptions page shows them beside these.",
+		Annotations: &mcp.ToolAnnotations{Title: "List renewals", ReadOnlyHint: true, OpenWorldHint: &no},
+	}, func(ctx context.Context, req *mcp.CallToolRequest, in mcpRenewalsIn) (*mcp.CallToolResult, renewalTable, error) {
+		ctx, l, err := ledger(ctx, req, in.Ledger, false)
+		if err != nil {
+			return nil, renewalTable{}, err
+		}
+		if l.SubscriptionsOff {
+			return nil, renewalTable{}, errSubscriptionsOff(l)
+		}
+		f, err := renewalFilter(in.Year, in.Month, in.Subscription)
+		if err != nil {
+			return nil, renewalTable{}, errors.New(sentence(err))
+		}
+		out, err := s.ledgerRenewals(ctx, l.ID, f)
+		if err != nil {
+			return nil, renewalTable{}, err
+		}
+		return nil, *out, nil
+	})
+
+	mcp.AddTool(srv, &mcp.Tool{
 		Name: "manage_subscription",
 		Description: "Add a subscription to the ledger (create: its name, amount, and either the day it started, started_on, from which Paylist works out when it renews next, or that date exactly, next_date (give both when both are known); it repeats monthly unless every and unit say otherwise), " +
 			"change one (update: only the fields given), cancel one (it stops renewing; its renewals stay), resume one cancelled (with next_date, when it renews next), " +
@@ -727,7 +820,10 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 			"by default it was paid on the day it was due, at the subscription's amount; give the date and amount it actually was. " +
 			"Confirming adds an entry with the subscription's name, type and card, unless it was paid from a balance (in_ledger false, the subscription's setting by default), " +
 			"and the amount paid becomes the subscription's. Either way it then renews next on next_date, or its following date. " +
-			"A renewal can be confirmed before it's due, paid early: it still renews next a cycle after the day it was due, not the day it was paid (due Nov 20, paid Nov 18: next Dec 20). Undo deletes the entry the latest renewal added and puts the subscription back as it was.",
+			"A renewal can be confirmed before it's due, paid early: it still renews next a cycle after the day it was due, not the day it was paid (due Nov 20, paid Nov 18: next Dec 20). Undo deletes the entry the latest renewal added and puts the subscription back as it was. " +
+			"Change puts right a renewal confirmed before (renewal_id, from list_renewals): when it was paid (date), what it came to (amount) and its note (note, such as why); the entry it added changes with it. " +
+			"Ask the user whether the renewals after should cost the same: from_now_on true makes what it came to the subscription's amount too; else only this renewal changes and the subscription's amount stays. " +
+			"(An entry a renewal added, changed with update_entry, takes its renewal along too.)",
 		Annotations: &mcp.ToolAnnotations{Title: "Renew a subscription", DestructiveHint: &yes, OpenWorldHint: &no},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in mcpRenewIn) (*mcp.CallToolResult, renewed, error) {
 		ctx, l, err := ledger(ctx, req, in.Ledger, true)
@@ -773,10 +869,14 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 			out.Renewal, out.Subscription, err = st.Renew(ctx, l.ID, in.ID, ri, today)
 		case "undo":
 			out.Renewal, out.Subscription, err = st.UndoRenewal(ctx, l.ID, in.ID, 0, today)
+		case "change":
+			out.Renewal, out.Subscription, err = s.mcpChangeRenewal(ctx, l, in, today)
 		default:
-			err = fmt.Errorf("action is %q: use confirm, skip or undo", in.Action)
+			err = fmt.Errorf("action is %q: use confirm, skip, undo or change", in.Action)
 		}
-		if errors.Is(err, store.ErrNotFound) {
+		if errors.Is(err, errNoRenewal) {
+			err = fmt.Errorf("subscription %d has no renewal %d; list_renewals shows them", in.ID, in.RenewalID)
+		} else if errors.Is(err, store.ErrNotFound) {
 			err = fmt.Errorf("there is no subscription %d; list_subscriptions shows them", in.ID)
 		}
 		if err != nil {
@@ -820,7 +920,7 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 		Description: "An entry's history, oldest first: who created it and with what, then each change (every field's before and after, amounts in the ledger's currency) and each part refunded, with who did it, through what (\"\" for the app, \"agent\", \"mcp\") and when; " +
 			"and, for one added by confirming a subscription's renewal, that subscription (its id for manage_subscription). " +
 			"Or, with subscription instead of id, a subscription's history: who added it and with what, each change, each renewal confirmed (renewed: due_date, date and paid, in the ledger's currency), " +
-			"skipped or taken back (undone), each renewal's entry deleted (entry_deleted, the renewal kept), cancelled and resumed; amounts of the subscription itself in its own currency.",
+			"skipped or taken back (undone), each renewal put right (renewal_changed: due_date, and paid, date and orig from what to what), each renewal's entry deleted (entry_deleted, the renewal kept), cancelled and resumed; amounts of the subscription itself in its own currency.",
 		Annotations: &mcp.ToolAnnotations{Title: "Get an entry's history", ReadOnlyHint: true, OpenWorldHint: &no},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in mcpHistoryIn) (*mcp.CallToolResult, mcpHistoryOut, error) {
 		ctx, l, err := ledger(ctx, req, in.Ledger, false)

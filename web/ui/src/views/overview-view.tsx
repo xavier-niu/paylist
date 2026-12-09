@@ -3,7 +3,8 @@ import { toast } from "sonner"
 
 import { CalendarHeat, Donut, PaceChart, type DonutPick } from "@/components/charts"
 import { EntryList } from "@/components/entry-list"
-import { MonthSwitch, PageHeader } from "@/components/month-picker"
+import { MonthSwitch } from "@/components/month-picker"
+import { PageTabs } from "@/components/page-tabs"
 import { Loading, Skeleton } from "@/components/ui/skeleton"
 import { api, compareLabel, dateLabel, money, monthLabel, monthName, shiftMonth, thisMonth, type Entry, type Stats } from "@/lib/api"
 import { Delta, Money } from "@/lib/money"
@@ -11,14 +12,62 @@ import { useApp } from "@/lib/state"
 import { t, tn } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 import { MonthlyCard, UsualCard, YearCard } from "@/views/overview-trends"
+import { SubscriptionsOverview } from "@/views/subscriptions-overview"
 
 /** A part of a chart whose entries are listed: a day (key: its date), or a type or card (key: the donut's). */
 type Pick = { kind: "day" | "type" | "card"; key: string; names: string[]; label: string; color?: string }
 
-export function OverviewView() {
-  const { tableVersion, ledger } = useApp()
-  const currency = ledger.currency
+export type OverviewTab = "spending" | "subscriptions"
+
+/**
+ * Overview: the spending of a month, and, when the ledger has them on, its
+ * subscriptions, each a tab (#/overview, #/overview/subscriptions).
+ */
+/** due: how many subscriptions wait to be confirmed, counted on their tab. */
+export function OverviewView({ tab, subsOn, due }: { tab: OverviewTab; subsOn: boolean; due: number }) {
   const [month, setMonth] = useState(thisMonth())
+  const shown = subsOn ? tab : "spending"
+  // The month to show, on Spending; Subscriptions has none.
+  const controls = shown === "spending" && <MonthSwitch month={month} onChange={setMonth} />
+  return (
+    <div className="mx-auto w-full max-w-[1200px] px-4 pt-7 pb-16 sm:px-8 sm:pt-10">
+      <h1 className="text-[24px] leading-tight font-semibold tracking-[-0.015em] text-balance sm:text-[28px]">{t("Overview")}</h1>
+      {subsOn ? (
+        <PageTabs
+          label={t("Show")}
+          current={shown}
+          tabs={[
+            { key: "spending", href: "#/overview", text: t("Spending") },
+            {
+              key: "subscriptions",
+              href: "#/overview/subscriptions",
+              text: (
+                <>
+                  {t("Subscriptions")}
+                  {due > 0 && (
+                    <span className="grid h-[18px] min-w-[18px] place-items-center rounded-full bg-blue px-1 text-[11px] font-semibold text-white tabular-nums" title={tn(due, "{n} renewal to confirm", "{n} renewals to confirm")}>
+                      {due}
+                    </span>
+                  )}
+                </>
+              ),
+            },
+          ]}
+        >
+          {controls}
+        </PageTabs>
+      ) : (
+        <div className="mt-3 flex justify-end">{controls}</div>
+      )}
+      {shown === "spending" ? <SpendingOverview month={month} /> : <SubscriptionsOverview />}
+    </div>
+  )
+}
+
+/** A month's spending: the figure and its pace, day by day, by type and by card, against the usual, month by month, the year. */
+function SpendingOverview({ month }: { month: string }) {
+  const { tableVersion, ledger, user, setUser } = useApp()
+  const currency = ledger.currency
   const [stats, setStats] = useState<Stats | null>(null)
   const [prevStats, setPrevStats] = useState<Stats | null>(null)
   // What's picked in a chart, whose entries are listed under it.
@@ -78,6 +127,23 @@ export function OverviewView() {
   const prevName = monthName(shiftMonth(shown, -1))
   const isThisMonth = shown === thisMonth()
 
+  // What the month's running total is drawn against: last month's, or the usual month's; kept with the account.
+  const against = user.prefs.pace_against === "usual" ? "usual" : "last"
+  const pickAgainst = (v: "last" | "usual") => {
+    const before = user.prefs
+    setUser({ ...user, prefs: { ...before, pace_against: v } })
+    api
+      .savePrefs({ pace_against: v })
+      .then((prefs) => setUser({ ...user, prefs }))
+      .catch((e) => {
+        setUser({ ...user, prefs: before })
+        toast.error((e as Error).message)
+      })
+  }
+  const hasUsual = (stats?.usual_days?.length ?? 0) > 1
+  const usualShown = hasUsual && against === "usual"
+  // The line under the total says how the month compares with the same.
+  const usualLine = usualShown && !!stats && stats.avg_months > 0 && stats.usual_to_date > 0
   const pace = useMemo(() => {
     const cum = (s: Stats | null) => {
       let t = 0
@@ -103,11 +169,7 @@ export function OverviewView() {
   const shortDate = (d: string) => dateLabel(d, { month: "short", day: "numeric" })
 
   return (
-    <div className="mx-auto w-full max-w-[1200px] px-4 pt-5 pb-16 sm:px-8">
-      <PageHeader title={t("Overview")}>
-        <MonthSwitch month={month} onChange={setMonth} />
-      </PageHeader>
-
+    <>
       {!stats ? (
         <OverviewSkeleton />
       ) : (
@@ -118,18 +180,21 @@ export function OverviewView() {
             <div className="min-w-0">
               <div className="text-[14px] text-ink-2">{isThisMonth ? t("This month's spending") : t("Spending in {month}", { month: monthLabel(shown) })}</div>
               <Money value={stats.total} currency={currency} className="mt-1 block text-[34px] leading-tight font-semibold tracking-[-0.01em]" />
-              <div className="mt-1.5 flex min-h-[22px] items-center gap-2 text-[13.5px] text-ink-2">
-                {stats.prev_to_date ? (
-                  <>
-                    {t("Compared with last month")}
-                    <Delta now={stats.to_date} before={stats.prev_to_date} currency={currency} title={t("vs. {when}", { when: compareLabel(stats) })} />
-                  </>
-                ) : (
-                  <>{t("Nothing recorded in {when}", { when: compareLabel(stats) })}</>
-                )}
-              </div>
-              {stats.avg_months > 0 && stats.usual_to_date > 0 && (
-                <div className="mt-1 flex min-h-[22px] items-center gap-2 text-[13.5px] text-ink-2">
+              {/* Against what the chart draws it against: last month, or the usual. */}
+              {!usualLine && (
+                <div className="mt-1.5 flex min-h-[22px] items-center gap-2 text-[13.5px] text-ink-2">
+                  {stats.prev_to_date ? (
+                    <>
+                      {t("Compared with last month")}
+                      <Delta now={stats.to_date} before={stats.prev_to_date} currency={currency} title={t("vs. {when}", { when: compareLabel(stats) })} />
+                    </>
+                  ) : (
+                    <>{t("Nothing recorded in {when}", { when: compareLabel(stats) })}</>
+                  )}
+                </div>
+              )}
+              {usualLine && (
+                <div className="mt-1.5 flex min-h-[22px] items-center gap-2 text-[13.5px] text-ink-2">
                   {t("Compared with usual")}
                   <Delta
                     now={stats.to_date}
@@ -142,14 +207,22 @@ export function OverviewView() {
               <div className="mt-4">
                 <PaceChart
                   current={pace.current}
-                  previous={pace.previous}
+                  previous={usualShown ? stats.usual_days : pace.previous}
                   daysInMonth={stats.days.length}
                   todayIndex={isThisMonth ? new Date().getDate() - 1 : stats.days.length - 1}
                   format={fmt}
                   formatTick={fmtTick}
-                  labels={[name, prevName]}
+                  labels={[name, usualShown ? t("Usual") : prevName]}
                   compact={{ start: shortDate(stats.days[0].date), end: shortDate(stats.days[stats.days.length - 1].date) }}
                   height={230}
+                  choices={
+                    hasUsual
+                      ? [
+                          { key: "last", label: prevName, picked: !usualShown, onPick: () => pickAgainst("last") },
+                          { key: "usual", label: t("Usual"), picked: usualShown, onPick: () => pickAgainst("usual") },
+                        ]
+                      : undefined
+                  }
                 />
               </div>
             </div>
@@ -197,7 +270,7 @@ export function OverviewView() {
       )}
       {pick && list(pick)}
       {listMonth && <EntryList title={monthLabel(listMonth)} entries={monthEntries} show={{ date: true, type: true, card: true }} onClose={() => setListMonth(null)} />}
-    </div>
+    </>
   )
 }
 

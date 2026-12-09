@@ -24,10 +24,10 @@ Paylist is a personal and household spending tracker you run yourself. Every exp
 
 Paylist opens on the month at a glance.
 
-- **This month's spending** against the same days of last month, and against the usual: the median of the six months before, up to the same day, so one big month doesn't lift it.
+- **This month's spending** against the same days of last month, and against the usual: the median of the six months before, up to the same day, so one big month doesn't lift it; its chart draws this month's running total against last month's or the usual month's, whichever you pick (Paylist remembers it).
 - **Cumulative spending** through the month, drawn over last month's, so you see whether you're ahead or behind.
 - **Day by day**: a calendar shaded green by how much went out each day, and red where more came back.
-- **By type** and **by card**: two donuts, with the share of each; past the five largest, the rest as one, *Others*, until *Show all*.
+- **By type** and **by card**: two donuts, with the share of each; past the four largest, the rest as one, *Others*, until *Show all*.
 - **Against the usual**: each type this month against its usual month, the furthest above first, with its last twelve months as a sparkline: where the spending grew, so where to look to spend less next month.
 - **Monthly spending** for the last twelve months, with the average, highest and lowest month, and each month's change on the one before.
 - **The year** against the same days of last year, its months beside last year's, and by type.
@@ -45,7 +45,7 @@ One month as a table, edited in place, like a spreadsheet.
 - **Deleting** asks first, then offers Undo, which brings the entries back as they were: their history, and the renewal that added one.
 - Click any cell to change it; Enter or Esc saves. Types and cards are colored options, found by name or pinyin; a new name is created once you confirm it.
 - **Filter** by name, type, amount, date or card, each a chip you can change, and **Sort** by date, amount or name, setting the one you like as the default. Search, select rows to delete several at once, and export the month as CSV.
-- The header keeps the month to date and the change from last month in view; the sidebar keeps this month's spending by type and your recent months a click away.
+- The header keeps the month to date and the change from last month in view; the sidebar keeps this month's spending by type (the five largest, then Show all) and your recent months a click away.
 
 ## Subscriptions
 
@@ -60,7 +60,8 @@ What you pay for again and again: streaming, cloud storage, the gym, a domain.
 - In another currency, a renewal is converted at its day's rate, as an entry is.
 - **History**: each subscription keeps one, as an entry does: who added it, who changed what, each renewal confirmed, skipped or taken back, and its cancelling and resuming. Deleting or refunding a renewal's entry asks whether to take the renewal back too (it's due again) or keep it recorded as paid; a refund's Undo brings back the same entry, its history and its link to the renewal.
 - **Part of it paid back?** A renewal's entry is an ordinary entry named after the subscription (marked ↻ in the ledger, its history linking to the subscription): when an employer (say) pays some of it back, press R, type the subscription's name and what came back, and pick that entry: the refund comes off it.
-- The page lists those waiting to be confirmed, then the others by when they renew next; or their renewals, those paid and those to come, along a timeline of days around today, or as a calendar of each month up to a year ahead; with what they come to a month and a year; what each one is charged and comes to a month, and its share, by subscription or by type; and what the renewals cost in each of the last 12 months. A card floating over the top of the other pages shows those waiting to be confirmed (fold it to see under it).
+- **Overview → Subscriptions** lists those waiting to be confirmed first; then the others by when they renew next, or their renewals, those paid and those to come, along a timeline of days around today, or as a calendar of each month up to a year ahead; then, in one card, what each one comes to a month and its share, and what the renewals cost in each of the last 12 months against their average, with what they come to a month and a year, and this month's beside what it's expected to come to once the rest renew. New ones are added on the Subscriptions page. A card floating over the top of the Ledger, Agent and Settings pages shows those waiting to be confirmed (fold it to see under it; on the Ledger it starts folded, as their count); the Subscriptions tab and the sidebar count them.
+- **The Subscriptions page** lists a month's renewals, as the ledger lists a month's entries (‹ › or the month's name for another): which subscription, its type, what it came to (and in another currency), when it was paid, its card, and whether it went into the ledger or was skipped, with the month's total; and the month's renewals still to come, marked *Planned* (or *To confirm*, with Confirm, once their day has come), and what they'll come to; and the ledger's toolbar: filter, sort (with its own default), search, export the month as CSV, refund, and add a new subscription. Charged wrongly, even a year ago? Go to that month and change its amount or date right in the row, or open it (✎) to change what it was in another currency too, note why, and choose whether its next renewals cost the same (only this one, or this and the next): its entry in the ledger changes with it, and the subscription's history records it; a note shows beside its name. Changing a renewal's entry in the ledger changes the renewal too.
 - **Reminders**: in **Ledger settings → Subscriptions**, turn on *Send a notification for subscriptions renewing* to be sent, through your channels, what renews in 3 days (or on the day, or 1, 2 or 7 days ahead), and what's still to confirm.
 - Don't need it? A ledger's owner turns subscriptions off in **Ledger settings → Subscriptions**, for everyone who has that ledger: its page and reminders go away and the agent tools refuse it, and what it had is kept for when they're turned on again.
 
@@ -105,14 +106,15 @@ claude mcp add --transport http paylist https://pay.example.com/mcp \
 | `suggest_entries` | Names used before that contain some text, with how each was last entered (type, card, amount, currency), to fill in what the user leaves out; with `refunds`, the names of refunds recorded as their own entries too |
 | `list_options` | The types and cards, in their order, with their colors, how many entries use each and when one last did |
 | `manage_option` | Create, rename, recolor, delete or reorder the types or cards; renaming carries through to every entry |
-| `get_stats` | A month's total, change from the same days of the month before and from the usual, daily totals, totals by type and by card, each type month by month, and the year against the last |
+| `get_stats` | A month's total, change from the same days of the month before and from the usual, daily totals, the usual month day by day, totals by type and by card, each type month by month, and the year against the last |
 | `list_months` | Every month with entries, with its total and count |
 | `get_exchange_rate` | What one currency is worth in another on a day |
 | `channels` | Where the user is sent messages: list, add, change, remove or test a webhook (with headers of their own), Slack, Discord, Feishu, DingTalk, WeCom, Bark or ntfy channel |
 | `ledger_reports` | The reports the user gets of a ledger, brief notes on how a day, week or month compares with the usual, and reminders of renewals: turn them on or off, set their time, time zone, language, channels, whether AI adds a suggestion and how many days before a renewal its reminder comes, or preview or send one now |
 | `list_subscriptions` | The ledger's subscriptions, those due to be confirmed first, with when each renews next and what it comes to a month; their totals a month and a year, and what they're to renew for in each of the twelve months ahead; with a month, its renewals, paid and to come, what of its spending they were, and the year up to it: what the renewals came to and what the running ones came to a month in each month, and the prices that changed; with an id, that subscription's renewals |
 | `manage_subscription` | Add, change, cancel, resume or delete a subscription: its name, amount and currency, how often it renews, when it started or when it renews next, its type and card, and whether its renewals go into the ledger |
-| `renew_subscription` | Confirm a subscription's renewal as paid (when and how much, in any currency; an entry unless paid from a balance), skip it, or undo the latest |
+| `list_renewals` | The ledger's renewals across its subscriptions, as the Subscriptions page shows them: when each was due and paid, what it came to, the entry it added, or skipped, and its note; by month, by year or by subscription |
+| `renew_subscription` | Confirm a subscription's renewal as paid (when and how much, in any currency; an entry unless paid from a balance), skip it, undo the latest, or put right one confirmed before (when it was paid, what it came to, a note; its entry changes with it; optionally its price from now on) |
 
 Everything you can do with your ledgers in Paylist, an agent can do through these tools; the subscription tools refuse a ledger whose owner has turned subscriptions off. Account settings, passwords, model keys, tokens and the server's accounts stay in the app.
 

@@ -49,6 +49,10 @@ export interface Prefs {
   language: LangPref
   ledger_order: LedgerOrder
   ledger_id?: number
+  /** How the Subscriptions page sorts a month, as ledger_order. */
+  renewal_order?: LedgerOrder
+  /** What Overview draws a month's running total against: the month before, or the usual month. */
+  pace_against?: "last" | "usual"
 }
 
 export interface User {
@@ -112,7 +116,7 @@ export interface EntryEvent {
 
 /** A step in a subscription's history: as an entry's, its own actions. */
 export type SubscriptionEvent = Omit<EntryEvent, "action"> & {
-  action: "created" | "changed" | "renewed" | "skipped" | "undone" | "entry_deleted" | "entry_restored" | "cancelled" | "resumed"
+  action: "created" | "changed" | "renewed" | "skipped" | "undone" | "renewal_changed" | "entry_deleted" | "entry_restored" | "cancelled" | "resumed"
 }
 
 /** What a refund did: deleted a purchase, added a negative amount, or found several to pick from. */
@@ -190,6 +194,8 @@ export interface Stats {
   type_usual: GroupTotal[]
   avg_to_date: number
   type_avg: GroupTotal[]
+  /** The usual month day by day: each day's running total, the median of the same months'. Empty without them. */
+  usual_days: number[]
   /** `by_type` counted like `to_date`. */
   by_type_to_date: GroupTotal[]
   year: YearStats
@@ -319,7 +325,33 @@ export interface Renewal {
   orig_currency?: string
   entry_id?: number
   skipped?: boolean
+  note?: string
   created_at: string
+}
+
+/** A renewal in the ledger's table of them: its subscription's name, and the type and card it went into the ledger with (its entry's). */
+export interface LedgerRenewal extends Renewal {
+  name: string
+  type: string
+  card: string
+}
+
+/** The ledger's renewals across its subscriptions, the latest first; and the years it has any in. */
+export interface RenewalTable {
+  renewals: LedgerRenewal[]
+  years: number[]
+}
+
+/** Puts a confirmed renewal right (its entry changes with it): as an entry's, an amount alone clears what it was in another currency. */
+export interface RenewalInput {
+  date?: string
+  amount?: number
+  orig_amount?: number
+  orig_currency?: string
+  /** The renewal's note, such as why it was put right; "" clears it. */
+  note?: string
+  /** What it came to becomes its subscription's amount, for the renewals after; else only it changes. */
+  from_now_on?: boolean
 }
 
 /** A renewal in a month: paid or skipped, or still to come (due, or upcoming). Amount is the ledger's; for one to come in another currency, at today's rate. */
@@ -511,6 +543,8 @@ export const api = {
   /** Brings back entries deleted (or refunded in full) in the last 30 days, as they were: their id, history and renewal. */
   restoreEntries: (ids: number[]) => request<{ entries: Entry[] }>("POST", "/api/entries/restore", { ids }),
   exportURL: (month: string) => "/api/export.csv" + q({ month, ledger: currentLedger || undefined }),
+  /** A month's renewals, as the Subscriptions page lists them, to download. */
+  renewalsExportURL: (month: string) => "/api/renewals.csv" + q({ month, ledger: currentLedger || undefined }),
 
   /** The ledger's subscriptions as they stand today; with a month, its renewals too. */
   subscriptions: (month?: string) => request<SubscriptionList>("GET", "/api/subscriptions" + q({ month, today: today() })),
@@ -520,6 +554,16 @@ export const api = {
   /** A subscription's renewals, the latest first. */
   renewals: (id: number) => request<Renewal[]>("GET", `/api/subscriptions/${id}/renewals`),
   renew: (id: number, r: RenewInput) => request<{ renewal: Renewal; subscription: Subscription }>("POST", `/api/subscriptions/${id}/renew`, { ...r, today: today() }),
+  /** The ledger's renewals, the latest first: of a month or a year, of one subscription, when given. */
+  ledgerRenewals: ({ month, year, subscription }: { month?: string; year?: number; subscription?: number } = {}) => {
+    const q = new URLSearchParams()
+    if (month) q.set("month", month)
+    if (year) q.set("year", String(year))
+    if (subscription) q.set("subscription", String(subscription))
+    return request<RenewalTable>("GET", `/api/renewals?${q}`)
+  },
+  /** Puts a confirmed renewal right: when it was paid, what it came to. Its entry changes with it. */
+  updateRenewal: (subscription: number, id: number, r: RenewalInput) => request<LedgerRenewal>("PUT", `/api/subscriptions/${subscription}/renewals/${id}`, r),
   /** Takes back the latest renewal, deleting the entry it added; with renewal, only if that one is still the latest. */
   undoRenewal: (id: number, renewal?: number) => request<{ renewal: Renewal; subscription: Subscription }>("POST", `/api/subscriptions/${id}/undo`, { renewal_id: renewal, today: today() }),
 

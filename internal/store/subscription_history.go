@@ -9,20 +9,21 @@ import (
 
 // Each subscription keeps its history, as an entry does: who added it, who
 // changed what (from what to what), each renewal confirmed, skipped or taken
-// back, each renewal's entry deleted, and its cancelling and resuming; with
+// back or put right, each renewal's entry deleted, and its cancelling and resuming; with
 // when, and through what: the app, the agent or MCP.
 
 // What happened to a subscription.
 const (
-	SubscriptionCreated       = "created"
-	SubscriptionChanged       = "changed"
-	SubscriptionRenewed       = "renewed"        // a renewal confirmed as paid
-	SubscriptionSkipped       = "skipped"        // a renewal not charged
-	SubscriptionUndone        = "undone"         // the latest renewal taken back
-	SubscriptionEntryDeleted  = "entry_deleted"  // a renewal's entry deleted (or refunded in full), the renewal kept
-	SubscriptionEntryRestored = "entry_restored" // that entry brought back
-	SubscriptionCancelled     = "cancelled"
-	SubscriptionResumed       = "resumed"
+	SubscriptionCreated        = "created"
+	SubscriptionChanged        = "changed"
+	SubscriptionRenewed        = "renewed"         // a renewal confirmed as paid
+	SubscriptionSkipped        = "skipped"         // a renewal not charged
+	SubscriptionUndone         = "undone"          // the latest renewal taken back
+	SubscriptionRenewalChanged = "renewal_changed" // a confirmed renewal put right: when it was paid, what it came to
+	SubscriptionEntryDeleted   = "entry_deleted"   // a renewal's entry deleted (or refunded in full), the renewal kept
+	SubscriptionEntryRestored  = "entry_restored"  // that entry brought back
+	SubscriptionCancelled      = "cancelled"
+	SubscriptionResumed        = "resumed"
 )
 
 // subscriptionChanges is what changed from was to sb, field by field, as

@@ -311,7 +311,7 @@ func (s *Server) agentSession(ctx context.Context, u *store.User, l *store.Ledge
 // readTools are the MCP tools that only read a user's ledgers.
 var readTools = map[string]bool{
 	"list_ledgers": true, "get_profile": true, "list_entries": true, "get_stats": true, "list_months": true,
-	"get_history": true, "suggest_entries": true, "list_options": true, "get_exchange_rate": true, "list_subscriptions": true,
+	"get_history": true, "suggest_entries": true, "list_options": true, "get_exchange_rate": true, "list_subscriptions": true, "list_renewals": true,
 }
 
 // mcpSession is an in-memory MCP session for the user, on ledger l unless a

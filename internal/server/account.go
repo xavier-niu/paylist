@@ -52,6 +52,13 @@ func (s *Server) handlePrefs(w http.ResponseWriter, r *http.Request) {
 	case "date-asc", "date-desc", "amount-desc", "amount-asc", "name":
 		p.LedgerOrder = req.LedgerOrder
 	}
+	switch req.RenewalOrder {
+	case "date-asc", "date-desc", "amount-desc", "amount-asc", "name":
+		p.RenewalOrder = req.RenewalOrder
+	}
+	if req.PaceAgainst == "last" || req.PaceAgainst == "usual" {
+		p.PaceAgainst = req.PaceAgainst
+	}
 	p, err := s.opts.Store.UpdatePrefs(r.Context(), u.ID, p)
 	if err != nil {
 		s.internalError(w, err)

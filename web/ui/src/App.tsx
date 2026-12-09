@@ -37,6 +37,8 @@ const SIDEBAR_KEY = "paylist-sidebar"
 
 /** How many months the sidebar lists before "Show all". */
 const RECENT_MONTHS = 5
+/** How many of this month's types the sidebar shows before Show all. */
+const TOP_TYPES = 5
 
 const NAV: { route: Route; label: () => string; icon: LucideIcon }[] = [
   { route: "overview", label: () => t("Overview"), icon: LayoutDashboardIcon },
@@ -103,6 +105,7 @@ export function App() {
   // their page's name, and the bar above the other pages.
   const [dueSubs, setDueSubs] = useState<Subscription[]>([])
   const [allMonths, setAllMonths] = useState(false)
+  const [allTypes, setAllTypes] = useState(false)
   const [form, setForm] = useState<{ open: boolean; entry?: Entry | null }>({ open: false })
   const [refunding, setRefunding] = useState(false)
   const [refundOf, setRefundOf] = useState<Entry | null>(null)
@@ -323,8 +326,13 @@ export function App() {
     location.hash = ""
   }
   const go = () => setMenuOpen(false)
+  // The Subscriptions page's month, as the ledger's: #/subscriptions/2026-11 (#/subscriptions/{id} opens one).
+  const subsMonth = /^\d{4}-\d{2}$/.test(loc.arg) && loc.route === "subscriptions" && loc.arg <= thisMonth() ? loc.arg : thisMonth()
   const ledgerMonth = /^\d{4}-\d{2}$/.test(loc.arg) && loc.route === "ledger" && loc.arg <= thisMonth() ? loc.arg : thisMonth()
   // The latest few months, plus the one open in the ledger if it's further back.
+  // The largest few, and the one open (picked from it) when it's further down.
+  const typeOpen = (name: string) => loc.route === "ledger" && ledgerMonth === thisMonth() && loc.arg2 === name && !!name
+  const shownTypes = allTypes ? byType : byType.filter((g, i) => i < TOP_TYPES || typeOpen(g.name))
   const shownMonths = allMonths ? months : months.filter((m, i) => i < RECENT_MONTHS || (loc.route === "ledger" && m.month === ledgerMonth))
   const sidebar = (
     <div className="flex h-full flex-col px-2.5 pt-3 pb-3">
@@ -390,11 +398,18 @@ export function App() {
       <div className="-mx-1 mt-5 min-h-0 flex-1 overflow-y-auto px-1">
         {byType.length > 0 && (
           <section>
-            <div className="px-2.5 pb-1.5 text-[12.5px] text-ink-2">{t("This month")}</div>
+            <div className="flex items-center justify-between px-2.5 pb-1.5 text-[12.5px] text-ink-2">
+              {t("This month")}
+              {byType.length > TOP_TYPES && (
+                <button type="button" onClick={() => setAllTypes((v) => !v)} aria-expanded={allTypes} className="-mr-1.5 rounded-md px-1.5 hover:bg-wash hover:text-ink">
+                  {allTypes ? t("Show less") : t("Show all ({n})", { n: byType.length })}
+                </button>
+              )}
+            </div>
             <ul className="grid gap-0.5">
-              {byType.map((g) => {
+              {shownTypes.map((g) => {
                 const href = `#/ledger/${thisMonth()}/${encodeURIComponent(g.name)}`
-                const current = loc.route === "ledger" && ledgerMonth === thisMonth() && loc.arg2 === g.name && !!g.name
+                const current = typeOpen(g.name)
                 return (
                   <li key={g.name || "(none)"}>
                     <a
@@ -505,11 +520,12 @@ export function App() {
             </button>
             <Wordmark />
           </header>
-          {loc.route !== "subscriptions" && dueSubs.length > 0 && <RenewalBar due={dueSubs} />}
+          {/* Over every page but Overview (its Subscriptions tab lists them, its name counts them) and Subscriptions (which links there): the card would cover their tabs and pickers. */}
+          {loc.route !== "overview" && loc.route !== "subscriptions" && dueSubs.length > 0 && <RenewalBar key={loc.route} due={dueSubs} startFolded={loc.route === "ledger"} />}
           <main className="flex min-h-0 flex-1 flex-col">
             {loc.route === "ledger" && <LedgerView month={ledgerMonth} typeParam={loc.arg2} setMonth={(m) => (location.hash = `#/ledger/${m}`)} />}
-            {loc.route === "overview" && <OverviewView />}
-            {loc.route === "subscriptions" && (subsOn ? <SubscriptionsView openId={Number(loc.arg) || undefined} /> : <SubscriptionsOff owner={ledger.role === "owner"} onOpenSettings={() => setLedgerSettings(ledger.id)} />)}
+            {loc.route === "overview" && <OverviewView subsOn={subsOn} due={dueSubs.length} tab={loc.arg === "subscriptions" ? "subscriptions" : "spending"} />}
+            {loc.route === "subscriptions" && (subsOn ? <SubscriptionsView month={subsMonth} setMonth={(m) => (location.hash = `#/subscriptions/${m}`)} openId={/^\d+$/.test(loc.arg) ? Number(loc.arg) : undefined} due={dueSubs.length} /> : <SubscriptionsOff owner={ledger.role === "owner"} onOpenSettings={() => setLedgerSettings(ledger.id)} />)}
             {loc.route === "agent" && <AgentView chatId={loc.arg} />}
             {loc.route === "settings" && <SettingsView />}
           </main>

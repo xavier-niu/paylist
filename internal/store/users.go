@@ -39,6 +39,11 @@ type Prefs struct {
 	LedgerOrder string `json:"ledger_order"`
 	// LedgerID is the ledger the user had open last (0 for their first).
 	LedgerID int64 `json:"ledger_id,omitempty"`
+	// RenewalOrder is how the Subscriptions page sorts a month, as LedgerOrder.
+	RenewalOrder string `json:"renewal_order"`
+	// PaceAgainst is what Overview draws a month's running total against:
+	// "last" (the month before) or "usual" (the usual month).
+	PaceAgainst string `json:"pace_against"`
 }
 
 func (p Prefs) withDefaults() Prefs {
@@ -53,6 +58,12 @@ func (p Prefs) withDefaults() Prefs {
 	}
 	if p.LedgerOrder == "" {
 		p.LedgerOrder = "date-asc"
+	}
+	if p.RenewalOrder == "" {
+		p.RenewalOrder = "date-asc"
+	}
+	if p.PaceAgainst == "" {
+		p.PaceAgainst = "last"
 	}
 	return p
 }

@@ -1,249 +1,549 @@
-import { useCallback, useEffect, useRef, useState } from "react"
-import { ChevronDownIcon, PlusIcon, RepeatIcon } from "lucide-react"
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react"
+import { ArrowUpDownIcon, BanIcon, StickyNoteIcon, CalendarClockIcon, CircleAlertIcon, DownloadIcon, EllipsisIcon, ListFilterIcon, NotebookTextIcon, PencilIcon, PlusIcon, RepeatIcon, Undo2Icon, WalletIcon } from "lucide-react"
 import { toast } from "sonner"
 
-import { PageHeader } from "@/components/month-picker"
+import { FilterLine, isActive, passes, SortLine, ToolbarSearch, ToolbarToggle, type Filter } from "@/components/ledger-filters"
+import { MonthHeading } from "@/components/month-picker"
 import { Tag } from "@/components/option-select"
-import { SubscriptionDialog, SubscriptionPopup, type SubscriptionView } from "@/components/subscription-dialogs"
+import { RenewalEditDialog, SubscriptionDialog, SubscriptionPopup, type SubscriptionView } from "@/components/subscription-dialogs"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Loading, Skeleton } from "@/components/ui/skeleton"
-import { api, dateLabel, money, thisMonth, type Subscription, type SubscriptionList } from "@/lib/api"
+import { api, currencySymbol, dateLabel, money, monthLabel, plainAmount, thisMonth, type LedgerOrder, type LedgerRenewal, type RenewalInput, type RenewalTable, type Subscription } from "@/lib/api"
 import { t, tn } from "@/lib/i18n"
+import { Money, Original } from "@/lib/money"
 import { optionColor, useApp } from "@/lib/state"
-import { cycleLabel, daysUntil, sinceLabel, whenLabel } from "@/lib/subscriptions"
+import { matches } from "@/lib/search"
 import { cn } from "@/lib/utils"
-import { RenewalCalendar } from "@/views/subscriptions-calendar"
-import { RenewalTimeline } from "@/views/subscriptions-timeline"
-import {CostEachMonth, MonthlyCost } from "@/views/subscriptions-costs"
-import { Segments } from "@/components/segments"
+import { AmountCell, DateCell, HeaderFigure } from "@/views/ledger-view"
 
-/** A figure under its name. */
-function Figure({ label, value, title }: { label: string; value: string; title?: string }) {
-  return (
-    <div className="min-w-0" title={title}>
-      <div className="text-[12.5px] text-ink-2">{label}</div>
-      <div className="mt-0.5 truncate text-[20px] font-semibold tabular-nums">{value}</div>
-    </div>
-  )
-}
-
-type RunningView = "list" | "timeline" | "calendar"
-const VIEW_KEY = "paylist.subscriptions.view"
+// The Subscriptions page: the renewals of a month, as the ledger lists its
+// entries (the month in the address, #/subscriptions/2026-11): which
+// subscription, its type, what it came to, when it was paid, its card, and
+// whether it went into the ledger. One charged wrongly, however long ago, is
+// put right here: its amount and date in the row (as an entry's), or all of
+// it, what it was in another currency too, in its dialog. Its entry changes
+// with it. What the subscriptions come to, and those to confirm, are
+// Overview's.
 
 /**
- * The ledger's subscriptions: what they come to, those whose renewal has
- * come and waits to be confirmed, those running by when they renew next,
- * and those cancelled.
+ * A row: a renewal confirmed (or skipped), or one of the month's still to
+ * happen (pending): waiting to be confirmed (due), or not come yet (upcoming).
  */
-/** openId: one to open as it loads (#/subscriptions/{id}, from an entry's history). */
-export function SubscriptionsView({ openId }: { openId?: number }) {
-  const { ledger, canWrite, tableVersion, options } = useApp()
-  const [list, setList] = useState<SubscriptionList | null>(null)
-  // Adding one; and the one open, to be confirmed or edited (as it opens unless said).
-  const [adding, setAdding] = useState(false)
-  const [opened, setOpened] = useState<{ sub: Subscription; view?: SubscriptionView } | null>(null)
-  const open = (sub: Subscription, view?: SubscriptionView) => setOpened({ sub, view })
-  const [showEnded, setShowEnded] = useState(false)
-  // Running ones on a timeline (at first), as a list or a calendar, as last chosen on this device.
-  const [view, setView] = useState<RunningView>(() => {
+type Row = LedgerRenewal & { pending?: "due" | "upcoming" }
+
+/** What became of a renewal: into the ledger, paid without an entry, or skipped; or what's still to happen. */
+function status(r: Row): { icon: ComponentType<{ className?: string }>; text: string } {
+  if (r.pending === "due") return { icon: CircleAlertIcon, text: t("To confirm") }
+  if (r.pending === "upcoming") return { icon: CalendarClockIcon, text: t("Planned") }
+  if (r.skipped) return { icon: BanIcon, text: t("Skipped") }
+  if (r.entry_id) return { icon: NotebookTextIcon, text: t("In the ledger") }
+  return { icon: WalletIcon, text: t("Not in the ledger") }
+}
+
+/** The day a renewal counts on: when it was paid, or due, for one skipped. */
+const dayOf = (r: Row) => r.date || r.due_date
+
+/** month: the month shown (YYYY-MM). openId: a subscription to open as the page loads (#/subscriptions/{id}, from an entry's history). due: how many wait to be confirmed. */
+export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month: string; setMonth: (m: string) => void; openId?: number; due?: number }) {
+  const { ledger, canWrite, tableVersion, options, user, setUser, refund } = useApp()
+  const currency = ledger.currency
+  // Search, filters and the sort, as the ledger's (components/ledger-filters).
+  const [query, setQuery] = useState("")
+  const [filters, setFilters] = useState<Filter[]>([])
+  const [showFilters, setShowFilters] = useState(false)
+  const [openFilter, setOpenFilter] = useState<string | null>(null)
+  const [addingFilter, setAddingFilter] = useState(false)
+  const savedOrder: LedgerOrder = user.prefs.renewal_order ?? "date-asc"
+  const [order, setOrder] = useState<LedgerOrder>(savedOrder)
+  const [showSort, setShowSort] = useState(false)
+  const [sortOpen, setSortOpen] = useState(false)
+  const saveOrder = async () => {
     try {
-      const v = localStorage.getItem(VIEW_KEY)
-      return v === "list" || v === "calendar" ? v : "timeline"
-    } catch {
-      return "timeline"
-    }
-  })
-  const pickView = (v: RunningView) => {
-    setView(v)
-    try {
-      localStorage.setItem(VIEW_KEY, v)
-    } catch {
-      /* no storage: for this visit */
+      const prefs = await api.savePrefs({ renewal_order: order })
+      setUser({ ...user, prefs })
+      toast.success(t("Saved as the default sort."))
+    } catch (e) {
+      toast.error((e as Error).message)
     }
   }
+  const activeFilters = filters.filter(isActive).length
+  // What the line under the toolbar shows; while it folds away it keeps showing what it last did.
+  const lineOpen = showSort || showFilters
+  const lastLine = useRef({ sort: false, filters: false })
+  if (lineOpen) lastLine.current = { sort: showSort, filters: showFilters }
+  const lineSort = lineOpen ? showSort : lastLine.current.sort
+  const lineFilters = lineOpen ? showFilters : lastLine.current.filters
+  const [table, setTable] = useState<RenewalTable | null>(null)
+  const [subs, setSubs] = useState<Subscription[] | null>(null)
+  const [adding, setAdding] = useState(false)
+  const [opened, setOpened] = useState<{ sub: Subscription; view?: SubscriptionView } | null>(null)
+  // The month's renewals still to happen: waiting to be confirmed, or not come yet.
+  const [pending, setPending] = useState<Row[]>([])
+  const [editing, setEditing] = useState<LedgerRenewal | null>(null)
 
-  // Each load counts: one answering after a later one (another ledger's) is dropped.
+  // Each load counts: one answering after a later one (another month's, another ledger's) is dropped.
   const seq = useRef(0)
   const load = useCallback(() => {
     const mine = ++seq.current
     api
-      // With this month: the renewals month by month, for Cost each month.
-      .subscriptions(thisMonth())
-      .then((l) => mine === seq.current && setList(l))
+      .ledgerRenewals({ month })
+      .then((r) => mine === seq.current && setTable(r))
       .catch((e) => toast.error((e as Error).message))
-  }, [])
+  }, [month])
+  useEffect(() => {
+    setTable(null)
+  }, [month, ledger.id])
   useEffect(() => {
     load()
-    return () => {
-      seq.current++
-    }
   }, [load, tableVersion, ledger.id])
-
-  const subs = list?.subscriptions ?? []
-  // Asked for by the address: opened once it's loaded, and the address back to the page's own.
   useEffect(() => {
-    if (!openId || !list) return
-    const s = list.subscriptions.find((x) => x.id === openId)
-    if (s) open(s)
-    // Replaced, not added (Back goes to where the link was), and heard: the id is gone from the route.
-    location.replace("#/subscriptions")
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openId, list])
-  const due = subs.filter((s) => s.due)
-  const running = subs.filter((s) => !s.due && !s.ended_on)
-  const ended = subs.filter((s) => s.ended_on)
-  const cur = ledger.currency
+    let live = true
+    setPending([])
+    api
+      .subscriptions(month)
+      .then((l) => {
+        if (!live) return
+        setSubs(l.subscriptions)
+        setPending(
+          (l.month?.renewals ?? [])
+            .filter((r) => r.status === "due" || r.status === "upcoming")
+            .map((r, i) => ({
+              id: -(i + 1),
+              subscription_id: r.subscription_id,
+              due_date: r.date,
+              amount: r.amount,
+              orig_amount: r.orig_amount,
+              orig_currency: r.orig_currency,
+              created_at: "",
+              name: r.name,
+              type: r.type,
+              card: r.card,
+              pending: r.status as "due" | "upcoming",
+            })),
+        )
+      })
+      .catch((e) => toast.error((e as Error).message))
+    return () => {
+      live = false
+    }
+  }, [month, tableVersion, ledger.id])
 
-  const row = (s: Subscription) => {
-    const days = daysUntil(s.next_date)
-    const foreign = s.currency !== cur
+  // Asked for by the address: opened once loaded, and the address back to the page's own.
+  useEffect(() => {
+    if (!openId || !subs) return
+    const s = subs.find((x) => x.id === openId)
+    if (s) setOpened({ sub: s })
+    location.replace("#/subscriptions")
+  }, [openId, subs])
+
+  // As the ledger lists a month: sorted, filtered and searched the same way.
+  const rows = useMemo<Row[] | null>(() => {
+    if (!table) return null
+    const q = query.trim().toLowerCase()
+    const amount = (r: Row) => (r.skipped ? 0 : (r.amount ?? 0))
+    const by: Record<LedgerOrder, (a: Row, b: Row) => number> = {
+      "date-asc": (a, b) => dayOf(a).localeCompare(dayOf(b)) || a.id - b.id,
+      "date-desc": (a, b) => dayOf(b).localeCompare(dayOf(a)) || b.id - a.id,
+      "amount-desc": (a, b) => amount(b) - amount(a) || a.id - b.id,
+      "amount-asc": (a, b) => amount(a) - amount(b) || a.id - b.id,
+      name: (a, b) => a.name.localeCompare(b.name) || dayOf(a).localeCompare(dayOf(b)),
+    }
+    return [...(table.renewals as Row[]), ...pending]
+      .sort(by[order])
+      .filter((r) => passes({ name: r.name, type: r.type, card: r.card, amount: amount(r), date: dayOf(r) }, filters) && (!q || [r.name, r.type, r.card].some((f) => matches(f, q))))
+  }, [table, pending, query, filters, order])
+  const filtered = !!query.trim() || activeFilters > 0
+  const byDay = order === "date-asc" || order === "date-desc"
+  // Those shown (the footer's), and the month's (the header's), as the ledger's.
+  const paid = useMemo(() => (rows ?? []).filter((r) => !r.skipped && !r.pending), [rows])
+  const total = useMemo(() => paid.reduce((sum, r) => sum + (r.amount ?? 0), 0), [paid])
+  const toCome = useMemo(() => (rows ?? []).filter((r) => r.pending).reduce((sum, r) => sum + (r.amount ?? 0), 0), [rows])
+  const monthPaid = useMemo(() => (table?.renewals ?? []).filter((r) => !r.skipped), [table])
+  const monthTotal = useMemo(() => monthPaid.reduce((sum, r) => sum + (r.amount ?? 0), 0), [monthPaid])
+  const subOf = (id: number) => subs?.find((s) => s.id === id)
+  const color = (type: string) => (type ? optionColor(options, "type", type) : "gray")
+  const replace = (saved: LedgerRenewal) =>
+    setTable((tb) => {
+      if (!tb) return tb
+      // Moved to another month: off this one's list.
+      if (!dayOf(saved).startsWith(month)) return { ...tb, renewals: tb.renewals.filter((x) => x.id !== saved.id) }
+      return { ...tb, renewals: tb.renewals.map((x) => (x.id === saved.id ? saved : x)) }
+    })
+
+  const update = async (r: LedgerRenewal, input: RenewalInput) => {
+    try {
+      const saved = await api.updateRenewal(r.subscription_id, r.id, input)
+      replace(saved)
+      if (!dayOf(saved).startsWith(month)) {
+        const to = dayOf(saved).slice(0, 7)
+        toast.success(t("Moved {name}'s renewal to {month}.", { name: saved.name, month: monthLabel(to) }), {
+          action: to <= thisMonth() ? { label: t("Go there"), onClick: () => setMonth(to) } : undefined,
+        })
+      }
+      return true
+    } catch (e) {
+      toast.error((e as Error).message)
+      return false
+    }
+  }
+  const editable = (r: Row) => canWrite && !r.skipped && !r.pending
+
+  const open = (r: Row, view?: SubscriptionView) => {
+    const sub = subOf(r.subscription_id)
+    if (sub) setOpened({ sub, view })
+  }
+  const nameCell = (r: Row) => (
+    <button
+      type="button"
+      onClick={() => open(r)}
+      className="flex max-w-full min-w-0 items-center gap-2 rounded-md px-1 py-1 text-left outline-none hover:underline hover:decoration-ink/30 hover:underline-offset-2 focus-visible:ring-2 focus-visible:ring-ink/25"
+      title={t("Open {name}", { name: r.name })}
+    >
+      <RepeatIcon aria-hidden="true" className="size-3.5 shrink-0 text-ink-2" />
+      <span className={cn("truncate font-medium", r.note && "max-w-full shrink-0")} translate="no">
+        {r.name}
+      </span>
+      {/* The note: what's left beside the name, cut short first. */}
+      {r.note && (
+        <span className="flex min-w-0 items-center gap-1 text-[12.5px] font-normal text-muted-foreground" title={r.note}>
+          <StickyNoteIcon aria-label={t("Note")} className="size-3 shrink-0" />
+          <span className="truncate">{r.note}</span>
+        </span>
+      )}
+    </button>
+  )
+  const statusCell = (r: Row) => {
+    const { icon: Icon, text } = status(r)
+    const late = !r.skipped && !r.pending && r.date && r.date !== r.due_date
     return (
-      <li key={s.id}>
-        <div className={cn("flex min-h-14 items-center gap-3 rounded-[12px] px-3 py-2 text-[14px]", canWrite && "hover:bg-wash")}>
-          <button type="button" onClick={() => open(s)} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-label={t("Open {name}", { name: s.name })}>
-            <span className="dot" data-color={s.type ? optionColor(options, "type", s.type) : "gray"} />
-            <span className="grid min-w-0 flex-1">
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="truncate font-medium">{s.name}</span>
-                {!s.in_ledger && <span className="shrink-0 rounded-[5px] bg-wash px-1.5 text-[11.5px] text-ink-2" title={t("Paid from a balance: renewals add no entry.")}>{t("Balance")}</span>}
-              </span>
-              <span className="truncate text-[12.5px] text-ink-2">
-                {cycleLabel(s)}
-                {s.card && s.in_ledger && <> · {s.card}</>}
-                {s.started_on && <> · {sinceLabel(s)}</>}
-              </span>
-            </span>
-            {s.type && <Tag name={s.type} color={optionColor(options, "type", s.type)} className="w-32 shrink-0 !bg-transparent !px-0 text-[13px] text-ink-2 !shadow-none max-md:hidden" />}
-            <span className="grid w-32 shrink-0 text-right max-sm:hidden">
-              {s.ended_on ? (
-                <span className="text-[13px] text-ink-2">{t("Cancelled {date}", { date: dateLabel(s.ended_on, { month: "short", day: "numeric" }) })}</span>
-              ) : (
-                <>
-                  <span className={cn("text-[13px] tabular-nums", s.due ? "font-medium text-blue" : days <= 7 && "text-ink")}>{whenLabel(s.next_date)}</span>
-                  <span className="text-[12px] text-ink-2 tabular-nums">{dateLabel(s.next_date, { month: "short", day: "numeric", weekday: "short" })}</span>
-                </>
-              )}
-            </span>
-            <span className="grid w-28 shrink-0 text-right">
-              <span className="tabular-nums">{money(s.amount, s.currency)}</span>
-              {(foreign || s.unit !== "month" || s.every !== 1) && s.monthly != null && (
-                <span className="text-[12px] text-ink-2 tabular-nums" title={t("Monthly cost, in {currency}", { currency: cur })}>
-                  {t("{amount}/mo", { amount: money(s.monthly, cur) })}
-                </span>
-              )}
-            </span>
+      <span className="flex items-center gap-1">
+        <span
+          className={cn("flex min-w-0 items-center gap-1.5 text-[13px] text-ink-2", r.pending ? "h-6 rounded-full bg-wash px-2.5 text-[12.5px] font-medium" : "flex-1")}
+          title={t("Due {date}", { date: dateLabel(r.due_date) })}
+        >
+          <Icon aria-hidden="true" className="size-3.5 shrink-0 opacity-70" />
+          <span className="truncate">
+            {text}
+            {late && <span className="text-muted-foreground"> · {t("due {date}", { date: dateLabel(r.due_date, { month: "short", day: "numeric" }) })}</span>}
+          </span>
+        </span>
+        {r.pending && <span className="flex-1" />}
+        {r.pending === "due" && canWrite && (
+          <button type="button" onClick={() => open(r, "renew")} className="pill dark !h-7 shrink-0 !px-3 text-[12.5px]">
+            {t("Confirm")}
           </button>
-          {s.due && canWrite && (
-            <button type="button" className="pill dark !h-8 shrink-0 !px-3.5 text-[13px]" onClick={() => open(s, "renew")}>
-              {t("Confirm")}
-            </button>
-          )}
-        </div>
-      </li>
+        )}
+        {editable(r) && (
+          <button
+            type="button"
+            onClick={() => setEditing(r)}
+            className="pick grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-wash hover:text-ink focus-visible:ring-2 focus-visible:ring-ink/25"
+            aria-label={t("Change renewal")}
+            title={t("Change renewal")}
+          >
+            <PencilIcon aria-hidden="true" className="size-3.5" />
+          </button>
+        )}
+      </span>
     )
   }
 
+  const empty = filtered && table && table.renewals.length > 0 ? t("No renewals match.") : t("No renewals in {month}.", { month: monthLabel(month) })
+  const count = (n: number) => (filtered ? tn(n, "{n} renewal shown", "{n} renewals shown") : tn(n, "{n} renewal", "{n} renewals"))
+  const none = subs && subs.length === 0
   return (
-    <div className="mx-auto w-full max-w-[1000px] px-4 pt-5 pb-16 sm:px-8">
-      <PageHeader title={t("Subscriptions")} meta={list && list.running > 0 ? tn(list.running, "{n} running", "{n} running") : undefined}>
-        {canWrite && (
-          <button type="button" className="pill dark !h-8 !px-3.5 text-[13px]" onClick={() => setAdding(true)}>
-            <PlusIcon /> {t("New subscription")}
-          </button>
-        )}
-      </PageHeader>
+    <div className="mx-auto w-full max-w-[1200px] px-4 pt-7 pb-16 sm:px-8 sm:pt-11">
+      {/* The month and its two figures, as the ledger's: one row on wide screens; the figures drop below on phones. */}
+      <header className="flex flex-wrap items-center justify-between gap-x-8 gap-y-3">
+        <MonthHeading month={month} onChange={setMonth} />
+        <dl className="flex items-stretch gap-6">
+          <HeaderFigure label={t("Total")}>{rows ? money(monthTotal, currency) : <Skeleton className="loading-in my-[3px] h-4 w-28" />}</HeaderFigure>
+          <div aria-hidden="true" className="w-px bg-rule" />
+          <HeaderFigure label={t("Renewals")}>{rows ? monthPaid.length : <Skeleton className="loading-in my-[3px] h-4 w-10" />}</HeaderFigure>
+        </dl>
+      </header>
 
-      {!list ? (
-        <Loading className="mt-5 grid gap-4">
-          <section className="card grid grid-cols-3 gap-6 p-6">
-            {[0, 1, 2].map((i) => (
-              <span key={i} className="grid gap-2">
-                <Skeleton className="w-20" />
-                <Skeleton className="h-6 w-28" />
-              </span>
-            ))}
-          </section>
-          <section className="card grid gap-4 p-6">
-            {[60, 45, 52].map((w, i) => (
-              <Skeleton key={i} className="h-4" style={{ width: `${w}%` }} />
-            ))}
-          </section>
-        </Loading>
-      ) : subs.length === 0 ? (
-        <section className="card mt-5 grid place-items-center gap-3 px-6 py-14 text-center">
-          <RepeatIcon className="size-7 text-ink-2" />
-          <h2 className="text-[16px] font-semibold">{t("No subscriptions yet")}</h2>
-          <p className="max-w-[440px] text-[13.5px] text-ink-2">
+      {/* Those waiting (confirmed in Overview); then, as the ledger's: Filter, Sort, Search, more, Refund, New. */}
+      <div className="-mb-2 mt-3 flex min-h-12 flex-wrap items-center gap-2 py-2">
+        {due > 0 && (
+          <a href="#/overview/subscriptions" className="inline-flex h-8 items-center gap-1.5 rounded-full bg-blue-wash px-3 text-[13px] font-medium text-blue outline-none hover:underline focus-visible:ring-2 focus-visible:ring-blue/40">
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-blue" />
+            {tn(due, "{n} renewal to confirm", "{n} renewals to confirm")}
+          </a>
+        )}
+        <span className="flex-1" />
+        <ToolbarToggle
+          icon={ListFilterIcon}
+          label={t("Filter")}
+          count={activeFilters}
+          on={showFilters}
+          active={activeFilters > 0}
+          onClick={() => {
+            const open = !showFilters
+            setShowFilters(open)
+            // Nothing to show yet: go straight to choosing what to filter by.
+            if (open && filters.length === 0) setTimeout(() => setAddingFilter(true), 0)
+          }}
+        />
+        <ToolbarToggle
+          icon={ArrowUpDownIcon}
+          label={t("Sort")}
+          on={showSort}
+          active={order !== savedOrder}
+          onClick={() => {
+            const open = !showSort
+            setShowSort(open)
+            if (open) setTimeout(() => setSortOpen(true), 0)
+          }}
+        />
+        <ToolbarSearch value={query} onChange={setQuery} />
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button type="button" className="pill !w-8 justify-center !px-0" aria-label={t("More actions")}>
+              <EllipsisIcon aria-hidden="true" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-auto min-w-44 rounded-[12px] border border-rule-2 shadow-[0_16px_48px_rgb(0_0_0/.18)] ring-0">
+            <DropdownMenuItem asChild>
+              <a href={api.renewalsExportURL(month)} download>
+                <DownloadIcon /> {t("Export as CSV")}
+              </a>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {canWrite && (
+          <>
+            <button type="button" className="pill shrink-0" onClick={() => refund()} title={t("Refund")}>
+              <Undo2Icon aria-hidden="true" /> {t("Refund")}
+            </button>
+            <button type="button" className="pill dark shrink-0" onClick={() => setAdding(true)} aria-label={t("New subscription")} title={t("New subscription")}>
+              <PlusIcon aria-hidden="true" /> {t("New")}
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* The line the Filter and Sort buttons open: the sort, then the filters. It unfolds and folds away. */}
+      <div
+        className={cn("grid transition-[grid-template-rows,opacity,margin] duration-250 ease-[cubic-bezier(.32,.72,0,1)] motion-reduce:transition-none", lineOpen ? "mt-2.5 grid-rows-[1fr] opacity-100" : "mt-0 grid-rows-[0fr] opacity-0")}
+        inert={!lineOpen}
+      >
+        <div className="min-h-0 overflow-hidden">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 p-0.5">
+            {lineSort && <SortLine order={order} setOrder={setOrder} savedOrder={savedOrder} onSetDefault={() => void saveOrder()} open={sortOpen} setOpen={setSortOpen} />}
+            {lineSort && lineFilters && <span aria-hidden="true" className="chip-in h-4 w-px bg-rule-2" />}
+            {lineFilters && (
+              <FilterLine
+                filters={filters}
+                setFilters={setFilters}
+                types={options.types}
+                cards={options.cards}
+                month={month}
+                openID={openFilter}
+                setOpenID={setOpenFilter}
+                adding={addingFilter}
+                setAdding={setAddingFilter}
+              />
+            )}
+          </div>
+        </div>
+      </div>
+
+      {none ? (
+        <section className="card mt-3 grid place-items-center gap-3 px-6 py-14 text-center">
+          <RepeatIcon aria-hidden="true" className="size-7 text-ink-2" />
+          <h2 className="text-[16px] font-semibold text-balance">{t("No subscriptions yet")}</h2>
+          <p className="max-w-[440px] text-[13.5px] text-pretty text-ink-2">
             {t("Add what you pay for again and again. When one renews, Paylist asks you to confirm what was actually paid, and adds it to the ledger, unless it was paid from a balance.")}
           </p>
           {canWrite && (
             <button type="button" className="btn mt-2" onClick={() => setAdding(true)}>
-              <PlusIcon /> {t("New subscription")}
+              <PlusIcon aria-hidden="true" /> {t("New subscription")}
             </button>
           )}
         </section>
       ) : (
-        <div className="mt-5 grid grid-cols-1 gap-4">
-          <section className="card grid grid-cols-2 gap-6 p-6 sm:grid-cols-3">
-            <Figure label={t("Monthly cost")} value={money(list.monthly, cur)} title={t("What the running ones come to a month; another currency at today's rate.")} />
-            <Figure label={t("Yearly cost")} value={money(list.yearly, cur)} />
-            <Figure label={t("To confirm")} value={String(list.due)} />
-            {list.unconverted && list.unconverted.length > 0 && (
-              <p className="col-span-full -mt-3 text-[12.5px] text-ink-2">{t("Left out: no exchange rate for {currencies}.", { currencies: list.unconverted.join(", ") })}</p>
-            )}
-          </section>
-
-          {due.length > 0 && (
-            <section className="card overflow-hidden p-2 shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--blue)_35%,transparent)]">
-              <div className="px-3 pt-2.5 pb-1">
-                <h2 className="card-title">{t("Waiting to be confirmed")}</h2>
-                <p className="text-[12.5px] text-ink-2">{t("Their renewal day has come. Confirm what was paid.")}</p>
-              </div>
-              <ul>{due.map(row)}</ul>
-            </section>
-          )}
-
-          {running.length > 0 && (
-            <section className="card p-2">
-              <div className="flex items-center gap-3 px-3 pt-1.5 pb-1">
-                <h2 className="card-title flex-1">{t("Running")}</h2>
-                <Segments
-                  label={t("Show as")}
-                  value={view}
-                  onChange={pickView}
-                  items={[
-                    ["timeline", t("Timeline")],
-                    ["list", t("List")],
-                    ["calendar", t("Calendar")],
-                  ]}
-                />
-              </div>
-              {view === "timeline" ? (
-                <RenewalTimeline subs={subs} onOpen={open} />
-              ) : view === "list" ? (
-                <ul>{running.map(row)}</ul>
-              ) : (
-                <RenewalCalendar subs={subs} onOpen={open} />
+        <>
+          {/* The table, from tablets up */}
+          <div className="card mt-3 hidden overflow-x-auto px-2 pt-1 pb-1 md:block">
+            {/* Fixed columns: a long name or note is cut short, not the dates beside it. */}
+            <table className="grid-table min-w-[1000px] table-fixed">
+              <colgroup>
+                <col />
+                <col style={{ width: 150 }} />
+                {/* Wider when an amount has what was paid in another currency beside it. */}
+                <col style={{ width: rows?.some((r) => r.orig_currency) ? 200 : 130 }} />
+                <col style={{ width: 130 }} />
+                <col style={{ width: 130 }} />
+                <col style={{ width: 250 }} />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th className="!pl-3">{t("Subscription")}</th>
+                  <th>{t("Type")}</th>
+                  <th className="!text-right">
+                    {t("Amount")} <span className="text-muted-foreground">{currencySymbol(currency)}</span>
+                  </th>
+                  <th>{t("Paid on")}</th>
+                  <th>{t("Card")}</th>
+                  <th>{t("Status")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows === null && <SkeletonRows />}
+                {rows?.map((r, i) => {
+                  const day = dayOf(r)
+                  const faded = byDay && i > 0 && dayOf(rows[i - 1]) === day
+                  return (
+                    <tr key={r.id} className={cn("row group/row", (r.skipped || r.pending) && "text-muted-foreground")}>
+                      <td className="pl-2">{nameCell(r)}</td>
+                      <td className="px-3">{r.type && <Tag name={r.type} color={color(r.type)} className="!bg-transparent !px-0 !shadow-none" />}</td>
+                      <td>
+                        {r.skipped || r.amount == null ? (
+                          <span className="block px-3 text-right">—</span>
+                        ) : editable(r) ? (
+                          r.orig_currency ? (
+                            <span className="flex items-center justify-end">
+                              <Original entry={r} />
+                              <AmountCell fit value={r.amount} onSave={(amount) => update(r, { amount })} />
+                            </span>
+                          ) : (
+                            <AmountCell value={r.amount} onSave={(amount) => update(r, { amount })} />
+                          )
+                        ) : (
+                          <span className={cn("flex items-baseline justify-end gap-2 tabular-nums", canWrite ? "px-2" : "px-3")}>
+                            <Original entry={r} />
+                            {plainAmount(r.amount)}
+                          </span>
+                        )}
+                      </td>
+                      <td>
+                        {editable(r) ? (
+                          <DateCell value={day} faded={faded} label={t("Paid on")} onChange={(d) => d !== day && void update(r, { date: d })} />
+                        ) : (
+                          <span className={cn("block tabular-nums", canWrite ? "px-2" : "px-3", faded && "opacity-45")}>
+                            {dateLabel(day, { month: "short", day: "numeric" })} <span className="text-[12px] text-muted-foreground">{dateLabel(day, { weekday: "short" })}</span>
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-3">{r.card && <Tag name={r.card} color={optionColor(options, "card", r.card)} className="!bg-transparent !px-0 !shadow-none" />}</td>
+                      <td className="pl-3">{statusCell(r)}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+              {rows && rows.length > 0 && (
+                <tfoot>
+                  <tr className="border-t border-rule">
+                    <td colSpan={2} className="h-11 px-3 text-[13px] text-ink-2">
+                      {count(paid.length)}
+                      {toCome > 0 && <span className="text-muted-foreground"> · {t("{amount} to come", { amount: money(toCome, currency) })}</span>}
+                    </td>
+                    <td className="px-3 text-right text-[14px] font-semibold tabular-nums">{money(total, currency)}</td>
+                    <td colSpan={3} />
+                  </tr>
+                </tfoot>
               )}
-            </section>
-          )}
+            </table>
+            {rows && rows.length === 0 && <p className="px-3 pt-1 pb-3 text-[13.5px] text-ink-2">{empty}</p>}
+          </div>
 
-          <MonthlyCost list={list} />
-          <CostEachMonth list={list} />
-
-          {ended.length > 0 && (
-            <section className="card p-2">
-              <button type="button" className="flex w-full items-center gap-2 rounded-[10px] px-3 py-2.5 text-left hover:bg-wash" aria-expanded={showEnded} onClick={() => setShowEnded((v) => !v)}>
-                <h2 className="card-title flex-1">{t("Cancelled")} <span className="font-normal text-ink-2">· {ended.length}</span></h2>
-                <ChevronDownIcon className={cn("size-4 text-ink-2 transition-transform", showEnded && "rotate-180")} />
-              </button>
-              {showEnded && <ul className="text-ink-2">{ended.map(row)}</ul>}
-            </section>
-          )}
-        </div>
+          {/* Phones: a list; tap a renewal to change it. */}
+          <div className="card mt-3 px-4 pb-1 md:hidden">
+            {rows === null && (
+              <Loading className="grid gap-4 py-4">
+                {[62, 45, 70, 52].map((w, i) => (
+                  <div key={i} className="flex items-center gap-3">
+                    <span className="grid flex-1 gap-2">
+                      <Skeleton style={{ width: `${w}%` }} />
+                      <Skeleton className="h-3 w-24" />
+                    </span>
+                    <Skeleton className="w-16" />
+                  </div>
+                ))}
+              </Loading>
+            )}
+            {rows && rows.length === 0 && <p className="py-6 text-[13.5px] text-muted-foreground">{empty}</p>}
+            {rows?.map((r, i) => {
+              const day = dayOf(r)
+              return (
+                <Fragment key={r.id}>
+                  {(i === 0 || dayOf(rows[i - 1]) !== day) && <div className="pt-3 pb-1 text-[12px] text-ink-2">{dateLabel(day)}</div>}
+                  <button
+                    type="button"
+                    disabled={!editable(r) && !(r.pending === "due" && canWrite)}
+                    onClick={() => (r.pending ? open(r, "renew") : setEditing(r))}
+                    className={cn("flex w-full items-center gap-3 border-b border-rule py-2.5 text-left enabled:active:bg-wash", r.pending && "text-muted-foreground")}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5 text-[15px] font-medium">
+                        <span className="dot shrink-0" data-color={color(r.type)} />
+                        <span className="truncate" translate="no">
+                          {r.name}
+                        </span>
+                      </span>
+                      <span className="mt-0.5 block truncate text-[12.5px] text-ink-2">
+                        {status(r).text}
+                        {r.card && <> · {r.card}</>}
+                        {r.note && <> · {r.note}</>}
+                      </span>
+                    </span>
+                    {!r.skipped && r.amount != null && (
+                      <span className="grid justify-items-end">
+                        <span className="text-[15px] tabular-nums">{money(r.amount, currency)}</span>
+                        <Original entry={r} />
+                      </span>
+                    )}
+                  </button>
+                </Fragment>
+              )
+            })}
+            {rows && rows.length > 0 && (
+              <div className="flex items-baseline justify-between py-3 text-[13px] text-ink-2">
+                <span>
+                  {count(paid.length)}
+                  {toCome > 0 && <span className="text-muted-foreground"> · {t("{amount} to come", { amount: money(toCome, currency) })}</span>}
+                </span>
+                <Money value={total} currency={currency} className="text-[17px] font-semibold text-ink" />
+              </div>
+            )}
+          </div>
+        </>
       )}
 
       <SubscriptionDialog open={adding} onClose={() => setAdding(false)} onSaved={load} />
       <SubscriptionPopup sub={opened?.sub ?? null} view={opened?.view} onClose={() => setOpened(null)} onDone={load} />
+      <RenewalEditDialog renewal={editing} sub={editing ? subOf(editing.subscription_id) : undefined} onClose={() => setEditing(null)} onSaved={replace} />
     </div>
+  )
+}
+
+/** Rows in the table's shape while the month loads. */
+function SkeletonRows() {
+  return (
+    <>
+      {[55, 40, 62, 48, 36].map((w, i) => (
+        <tr key={i}>
+          <td className="px-3">
+            <Skeleton style={{ width: `${w}%` }} />
+          </td>
+          <td className="px-3">
+            <Skeleton className="w-20" />
+          </td>
+          <td className="px-3">
+            <Skeleton className="ml-auto w-14" />
+          </td>
+          <td className="px-3">
+            <Skeleton className="w-16" />
+          </td>
+          <td className="px-3">
+            <Skeleton className="w-16" />
+          </td>
+          <td className="px-3">
+            <Skeleton className="w-24" />
+          </td>
+        </tr>
+      ))}
+    </>
   )
 }

@@ -8,7 +8,7 @@ import { optionColor, useApp } from "@/lib/state"
 import { whenLabel } from "@/lib/subscriptions"
 import { cn } from "@/lib/utils"
 
-// The card floating over the top of every page but Subscriptions' own while
+// The card floating over the top of the pages (not Overview or Subscriptions) while
 // renewals wait to be confirmed, taking no room from the page under it: the
 // first few, each with its Confirm (for those who can write), and the way to
 // the rest. It stays until they're confirmed or cancelled; folded, it's only
@@ -16,10 +16,11 @@ import { cn } from "@/lib/utils"
 
 const SHOWN = 3
 
-export function RenewalBar({ due }: { due: Subscription[] }) {
+/** startFolded: only their count at first. */
+export function RenewalBar({ due, startFolded = false }: { due: Subscription[]; startFolded?: boolean }) {
   const { canWrite, options } = useApp()
   const [renewing, setRenewing] = useState<Subscription | null>(null)
-  const [folded, setFolded] = useState(false)
+  const [folded, setFolded] = useState(startFolded)
 
   return (
     <>
@@ -66,7 +67,7 @@ export function RenewalBar({ due }: { due: Subscription[] }) {
                   ))}
                 </ul>
                 {due.length > SHOWN && (
-                  <a href="#/subscriptions" className="mt-0.5 ml-5 inline-block text-[13px] font-medium text-blue hover:underline">
+                  <a href="#/overview/subscriptions" className="mt-0.5 ml-5 inline-block text-[13px] font-medium text-blue hover:underline">
                     {tn(due.length - SHOWN, "{n} more", "{n} more")}
                   </a>
                 )}

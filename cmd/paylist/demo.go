@@ -117,10 +117,13 @@ func seedSubscriptions(ctx context.Context, st *store.Store, ledger int64, now t
 		skip                  int     // the renewal (1st, 2nd…) that wasn't charged
 		raiseAt               int     // from this renewal on, it costs raised
 		raised                float64 // what it costs then
+		overAt                int     // the renewal (1st, 2nd…) charged wrongly
+		over                  float64 // what was charged then, to put right on the Subscriptions page
 		endedDaysAgo          int     // cancelled this many days ago
 	}
 	list := []demoSub{
-		{name: "Netflix", typ: "Entertainment", card: "Credit card", unit: store.UnitMonth, amount: 68, first: today.AddDate(0, -4, -3), until: today.AddDate(0, 0, -3), inLedger: true, raiseAt: 3, raised: 72},
+		// Since over a year ago, its third renewal overcharged by 2.
+		{name: "Netflix", typ: "Entertainment", card: "Credit card", unit: store.UnitMonth, amount: 68, first: today.AddDate(-1, -4, -3), until: today.AddDate(0, 0, -3), inLedger: true, raiseAt: 15, raised: 72, overAt: 3, over: 70},
 		{name: "iCloud+", typ: "Utilities", unit: store.UnitMonth, amount: 21, first: today.AddDate(0, -5, 0), until: today},
 		{name: "Spotify", typ: "Entertainment", card: "Credit card", unit: store.UnitMonth, amount: 10.99, cur: "USD", first: today.AddDate(0, -6, 11), until: today, inLedger: true, raiseAt: 5, raised: 11.99},
 		{name: "ChatGPT Plus", typ: "Other", card: "Credit card", unit: store.UnitMonth, amount: 20, cur: "USD", first: today.AddDate(0, -3, 6), until: today, inLedger: true, late: 1},
@@ -162,6 +165,9 @@ func seedSubscriptions(ctx context.Context, st *store.Store, ledger int64, now t
 				price := d.amount
 				if d.raiseAt > 0 && i >= d.raiseAt {
 					price = d.raised
+				}
+				if i == d.overAt {
+					price = d.over
 				}
 				paid := due.AddDate(0, 0, d.late)
 				if paid.After(today) {

@@ -506,6 +506,12 @@ func TestStatsUsualMedian(t *testing.T) {
 	if s.AvgMonths != 6 || s.UsualToDate != 102.5 || s.AvgToDate != 350 || fmt.Sprint(s.UsualTotals) != "[95 105 90 1000 710 100]" {
 		t.Errorf("usual: %d months, %v (average %v) of %v", s.AvgMonths, s.UsualToDate, s.AvgToDate, s.UsualTotals)
 	}
+	// Day by day: nothing before the 5th; then the median of 95, 105, 90,
+	// 90, 110 and 100; on the 20th July's insurance is one high month among
+	// six; from the 25th, August's banquet another; the last day, the usual.
+	if u := s.UsualDays; len(u) != 31 || u[3] != 0 || u[4] != 97.5 || u[19] != 97.5 || u[24] != 102.5 || u[30] != s.UsualToDate {
+		t.Errorf("usual day by day: %v", u)
+	}
 	// Food's usual is the median of 100, 110, 1000, 90, 105 and 95, and
 	// insurance, paid in one month of six, has none; on average, they're
 	// 250 and 100.
