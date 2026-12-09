@@ -407,6 +407,26 @@ func TestMCPSubscriptions(t *testing.T) {
 	if out, msg := callTool[mcpSubsOut](t, s, "list_subscriptions", map[string]any{}); msg != "" || len(out.Subscriptions) == 0 {
 		t.Errorf("list after turning on: %s %d", msg, len(out.Subscriptions))
 	}
+	// One paid from a balance, refunded by itself: part, then all (cancelling it), then taken back.
+	bal, _ := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "create", "name": "Game pass", "amount": 30, "next_date": "2026-11-01", "in_ledger": false})
+	callTool[renewed](t, s, "renew_subscription", map[string]any{"id": bal.Subscription.ID})
+	rf, msg := callTool[renewed](t, s, "renew_subscription", map[string]any{"id": bal.Subscription.ID, "action": "refund", "amount": 10})
+	if msg != "" || *rf.Renewal.Amount != 20 || rf.Subscription.EndedOn != "" {
+		t.Fatalf("part of a balance renewal: %s %+v", msg, rf.Renewal)
+	}
+	rf, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": bal.Subscription.ID, "action": "refund"})
+	if msg != "" || rf.Subscription.EndedOn == "" || rf.Subscription.Renewals != 0 {
+		t.Fatalf("all of a balance renewal: %s %+v", msg, rf.Subscription)
+	}
+	rf, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": bal.Subscription.ID, "action": "restore", "renewal_id": rf.Renewal.ID})
+	if msg != "" || *rf.Renewal.Amount != 20 || rf.Subscription.EndedOn != "" || rf.Subscription.Renewals != 1 {
+		t.Fatalf("restored: %s %+v %+v", msg, rf.Renewal, rf.Subscription)
+	}
+	withEntry, _ := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "create", "name": "Card thing", "amount": 3, "next_date": "2026-11-01", "card": "Visa"})
+	callTool[renewed](t, s, "renew_subscription", map[string]any{"id": withEntry.Subscription.ID})
+	if _, msg := callTool[renewed](t, s, "renew_subscription", map[string]any{"id": withEntry.Subscription.ID, "action": "refund"}); !strings.Contains(msg, "refund that entry") {
+		t.Errorf("refund of one with an entry: %q", msg)
+	}
 	// All of a subscription's latest renewal refunded: it's cancelled with it; the entry restored, it runs again.
 	pp, _ := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "create", "name": "Paper", "amount": 12, "next_date": "2026-11-01", "card": "Visa"})
 	paid, msg := callTool[renewed](t, s, "renew_subscription", map[string]any{"id": pp.Subscription.ID})

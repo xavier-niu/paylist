@@ -140,6 +140,11 @@ export function SubscriptionHistory({ sub, due: only, stamp }: { sub: Subscripti
         }
       case "entry_restored":
         return { head: tParts("{who} brought back the entry of the renewal due {date}", { who: who(ev), date: due }), lines: [paid(c)] }
+      case "refunded":
+        // One paid from a balance, all of it back to the balance.
+        return { head: tParts("{who} refunded the renewal due {date} in full", { who: who(ev), date: due }), lines: [paid(c)] }
+      case "restored":
+        return { head: tParts("{who} took back the refund of the renewal due {date}", { who: who(ev), date: due }), lines: [paid(c)] }
       case "extra_added":
         // Paid another way than its renewal: an entry of its own.
         return {

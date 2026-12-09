@@ -2,7 +2,7 @@
 // shared by every page.
 import { createContext, useContext } from "react"
 
-import type { Config, Entry, Ledger, ModelSettings, Options, User } from "@/lib/api"
+import type { Config, Entry, Ledger, LedgerRenewal, ModelSettings, Options, User } from "@/lib/api"
 
 export interface AppState {
   config: Config
@@ -30,6 +30,8 @@ export interface AppState {
   editEntry: (e: Entry) => void
   /** Opens the refund dialog (R); for a purchase, filled in from it and with it picked. */
   refund: (of?: Entry) => void
+  /** Opens the refund of a renewal paid from a balance: back to the balance, the ledger left alone. */
+  refundBalance: (r: LedgerRenewal) => void
 }
 
 export const AppContext = createContext<AppState | null>(null)

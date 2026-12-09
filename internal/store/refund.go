@@ -194,20 +194,8 @@ func (s *Store) Refund(ctx context.Context, ledgerID int64, in RefundInput, toda
 // what was kept of the renewal, so that bringing the entry back resumes it.
 // Not one cancelled already.
 func (s *Store) endWithRefund(ctx context.Context, tx *sql.Tx, ledgerID int64, e *Entry, today time.Time) (bool, error) {
-	sb, err := s.getSubscription(ctx, tx, ledgerID, e.Subscription.ID)
-	if err != nil || sb.EndedOn != "" {
-		return false, err
-	}
-	on := today.Format(dateLayout)
-	if sb.NextDate <= on {
-		on = sb.NextDate
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE subscriptions SET ended_on = ?, updated_at = ? WHERE id = ?`, on, now(), sb.ID); err != nil {
-		return false, err
-	}
-	c := change{}
-	c.add("ended_on", "", on)
-	if err := logSubscription(ctx, tx, sb.ID, SubscriptionCancelled, c); err != nil {
+	on, err := s.endByRefund(ctx, tx, ledgerID, e.Subscription.ID, today)
+	if err != nil || on == "" {
 		return false, err
 	}
 	var kept string
@@ -226,6 +214,26 @@ func (s *Store) endWithRefund(ctx context.Context, tx *sql.Tx, ledgerID int64, e
 		}
 	}
 	return true, nil
+}
+
+// endByRefund cancels a subscription its latest renewal refunded in full
+// ended, as cancelling it by hand: today, or the day it was due if that has
+// come. It gives that day; "" for one cancelled already.
+func (s *Store) endByRefund(ctx context.Context, tx *sql.Tx, ledgerID, id int64, today time.Time) (string, error) {
+	sb, err := s.getSubscription(ctx, tx, ledgerID, id)
+	if err != nil || sb.EndedOn != "" {
+		return "", err
+	}
+	on := today.Format(dateLayout)
+	if sb.NextDate <= on {
+		on = sb.NextDate
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE subscriptions SET ended_on = ?, updated_at = ? WHERE id = ?`, on, now(), sb.ID); err != nil {
+		return "", err
+	}
+	c := change{}
+	c.add("ended_on", "", on)
+	return on, logSubscription(ctx, tx, sb.ID, SubscriptionCancelled, c)
 }
 
 // refundPart takes a refund off a purchase: its amount becomes left (cents).

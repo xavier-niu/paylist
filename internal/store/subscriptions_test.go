@@ -805,3 +805,57 @@ func TestRenewalExtra(t *testing.T) {
 		t.Errorf("entries left behind: %d", n)
 	}
 }
+
+// A renewal paid from a balance has no entry: refunded by itself.
+func TestRefundBalanceRenewal(t *testing.T) {
+	st, u := newStore(t)
+	L := personal(t, st, u)
+	ctx := WithActor(context.Background(), u.ID, "")
+	today := day(t, "2026-12-09")
+	sb, _ := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("App"), Amount: ptr(30.0), NextDate: ptr("2026-12-01"), InLedger: ptr(false)}, today)
+	rn, _, err := st.Renew(ctx, L, sb.ID, RenewInput{}, today)
+	if err != nil || rn.EntryID != nil {
+		t.Fatal(err, rn)
+	}
+	// Part of it: it comes down by it.
+	res, err := st.RefundRenewal(ctx, L, sb.ID, rn.ID, ptr(10.0), today)
+	if err != nil || res.Reduced == nil || *res.Reduced.Amount != 20 || res.Reduced.Refunded == nil || *res.Reduced.Refunded != 10 || res.Cancelled != nil {
+		t.Fatalf("part: %v %+v", err, res)
+	}
+	if _, err := st.RefundRenewal(ctx, L, sb.ID, rn.ID, ptr(21.0), today); err == nil {
+		t.Error("more than it came to")
+	}
+	// All of what's left: gone, and the subscription cancelled with it, today.
+	res, err = st.RefundRenewal(ctx, L, sb.ID, rn.ID, nil, today)
+	if err != nil || res.Removed == nil || res.Cancelled == nil || res.Cancelled.EndedOn != "2026-12-09" {
+		t.Fatalf("all: %v %+v", err, res)
+	}
+	if rs, _ := st.Renewals(ctx, L, sb.ID); len(rs) != 0 {
+		t.Errorf("still there: %+v", rs)
+	}
+	// Taken back: the renewal as it was, the subscription running.
+	back, err := st.RestoreRenewal(ctx, L, sb.ID, rn.ID, today)
+	if err != nil || back.ID != rn.ID || *back.Amount != 20 || *back.Refunded != 10 {
+		t.Fatalf("restore: %v %+v", err, back)
+	}
+	if got, _ := st.GetSubscription(ctx, L, sb.ID, today); got.EndedOn != "" || got.Renewals != 1 || got.NextDate != "2027-01-01" {
+		t.Errorf("after the restore: %+v", got)
+	}
+	if _, err := st.RestoreRenewal(ctx, L, sb.ID, rn.ID, today); !errors.Is(err, ErrNotFound) {
+		t.Errorf("restored twice: %v", err)
+	}
+	evs, _ := st.SubscriptionHistory(ctx, L, sb.ID)
+	var acts []string
+	for _, ev := range evs {
+		acts = append(acts, ev.Action)
+	}
+	if got := strings.Join(acts, " "); got != "created renewed renewal_changed refunded cancelled restored resumed" {
+		t.Errorf("history: %s", got)
+	}
+	// One with an entry is refunded through it.
+	sb2, _ := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("Card one"), Amount: ptr(5.0), NextDate: ptr("2026-12-01")}, today)
+	rn2, _, _ := st.Renew(ctx, L, sb2.ID, RenewInput{}, today)
+	if _, err := st.RefundRenewal(ctx, L, sb2.ID, rn2.ID, nil, today); !errors.Is(err, ErrRefundEntry) {
+		t.Errorf("with an entry: %v", err)
+	}
+}

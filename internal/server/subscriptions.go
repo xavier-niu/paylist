@@ -26,6 +26,8 @@ import (
 //   POST   /api/subscriptions/{id}/renew             confirm (or skip) the next renewal
 //   POST   /api/subscriptions/{id}/undo              take back the latest ({renewal_id}: if it's that one; or remove that extra cost)
 //   POST   /api/subscriptions/{id}/renewals/{renewal}/extra   an extra cost of it: onto it, or an entry of its own
+//   POST   /api/subscriptions/{id}/renewals/{renewal}/refund  one paid from a balance refunded ({amount}: part)
+//   POST   /api/subscriptions/{id}/renewals/{renewal}/restore that refund in full taken back
 
 // subscriptionList is a ledger's subscriptions as the app and agents see
 // them: each with what it comes to a month in the ledger's currency, and
@@ -343,16 +345,75 @@ func (s *Server) handleRenew(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, renewed{rn, sb})
 }
 
-// handleAddRenewalExtra adds an extra cost to a confirmed renewal: onto it
-// when paid as it was, or as an entry of its own.
-func (s *Server) handleAddRenewalExtra(w http.ResponseWriter, r *http.Request) {
+// renewalIDs reads a renewal's route: its subscription's id and its own.
+func renewalIDs(w http.ResponseWriter, r *http.Request) (int64, int64, bool) {
 	id, ok := pathID(w, r, "subscription")
 	if !ok {
-		return
+		return 0, 0, false
 	}
 	rid, err := strconv.ParseInt(r.PathValue("renewal"), 10, 64)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "No such renewal.")
+		return 0, 0, false
+	}
+	return id, rid, true
+}
+
+// handleRefundRenewal refunds a renewal paid from a balance, which has no
+// entry to refund: part of it (amount, in its currency), or all of it.
+func (s *Server) handleRefundRenewal(w http.ResponseWriter, r *http.Request) {
+	id, rid, ok := renewalIDs(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Amount *float64 `json:"amount"`
+		Today  string   `json:"today"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	res, err := s.opts.Store.RefundRenewal(r.Context(), currentLedger(r.Context()).ID, id, rid, req.Amount, requestToday(req.Today))
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "No such renewal.")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, sentence(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// handleRestoreRenewal takes back a renewal's refund in full.
+func (s *Server) handleRestoreRenewal(w http.ResponseWriter, r *http.Request) {
+	id, rid, ok := renewalIDs(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Today string `json:"today"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	rn, err := s.opts.Store.RestoreRenewal(r.Context(), currentLedger(r.Context()).ID, id, rid, requestToday(req.Today))
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "No such renewal.")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, sentence(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, rn)
+}
+
+// handleAddRenewalExtra adds an extra cost to a confirmed renewal: onto it
+// when paid as it was, or as an entry of its own.
+func (s *Server) handleAddRenewalExtra(w http.ResponseWriter, r *http.Request) {
+	id, rid, ok := renewalIDs(w, r)
+	if !ok {
 		return
 	}
 	var req struct {

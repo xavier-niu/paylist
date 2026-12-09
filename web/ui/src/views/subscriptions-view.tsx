@@ -53,7 +53,7 @@ const byBalance = (r: Row) => !r.pending && !r.skipped && !r.entry_id
 
 /** month: the month shown (YYYY-MM). openId: a subscription to open as the page loads (#/subscriptions/{id}, from an entry's history). due: how many wait to be confirmed. */
 export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month: string; setMonth: (m: string) => void; openId?: number; due?: number }) {
-  const { ledger, canWrite, tableVersion, options, user, setUser, refund, bumpTable } = useApp()
+  const { ledger, canWrite, tableVersion, options, user, setUser, refund, refundBalance, bumpTable } = useApp()
   const [ask, asking] = useConfirm()
   const currency = ledger.currency
   // Search, filters and the sort, as the ledger's (components/ledger-filters).
@@ -205,13 +205,14 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
   // One still to come that its subscription renews for next: confirmed now (paid early, when not due yet).
   const renewable = (r: Row) => canWrite && (r.pending === "due" || r.pending === "upcoming") && subOf(r.subscription_id)?.next_date === r.due_date
   // The rows its subscription can be cancelled from: the one due or planned next. One paid for is cancelled
-  // by refunding its latest renewal (refunds); paid from a balance, with nothing to refund, from that row too.
+  // by refunding its latest renewal (refunds).
   const cancels = (r: Row) => {
     const sub = subOf(r.subscription_id)
-    return canWrite && !!sub && !sub.ended_on && (r.pending ? renewable(r) : latestPaid(sub, r) && !r.entry_id)
+    return canWrite && !!sub && !sub.ended_on && !!r.pending && renewable(r)
   }
-  // A paid one with its entry: what came back of it (part comes off it; all of the latest cancels its subscription).
-  const refunds = (r: Row) => editable(r) && !!r.entry_id
+  // A paid one: what came back of it, through its entry or, paid from a balance, back to it
+  // (part comes off it; all of the latest cancels its subscription).
+  const refunds = (r: Row) => editable(r)
   // And, cancelled, resumed from: the day it ends, and the latest paid.
   const resumes = (r: Row) => {
     const sub = subOf(r.subscription_id)
@@ -268,7 +269,7 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
         {cancels(r) && (
           <button
             type="button"
-            onClick={() => askCancel(ask, subOf(r.subscription_id)!, refund, bumpTable)}
+            onClick={() => askCancel(ask, subOf(r.subscription_id)!, { refund, refundBalance }, bumpTable)}
             className="pick grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-wash hover:text-red focus-visible:ring-2 focus-visible:ring-ink/25"
             aria-label={t("Cancel subscription")}
             title={t("Cancel subscription")}
@@ -279,7 +280,7 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
         {refunds(r) && (
           <button
             type="button"
-            onClick={() => void refundRenewal(r, refund).catch((e) => toast.error((e as Error).message))}
+            onClick={() => void refundRenewal(r, { refund, refundBalance }).catch((e) => toast.error((e as Error).message))}
             className="pick grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-wash hover:text-ink focus-visible:ring-2 focus-visible:ring-ink/25"
             aria-label={t("Refund")}
             title={t("Refund")}

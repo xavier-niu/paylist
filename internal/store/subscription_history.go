@@ -24,6 +24,8 @@ const (
 	SubscriptionEntryRestored  = "entry_restored"  // that entry brought back
 	SubscriptionExtraAdded     = "extra_added"     // an extra cost of a renewal, paid another way: an entry of its own
 	SubscriptionExtraRemoved   = "extra_removed"   // that extra cost removed
+	SubscriptionRefunded       = "refunded"        // a renewal paid from a balance refunded in full: gone
+	SubscriptionRestored       = "restored"        // that refund taken back: the renewal back
 	SubscriptionCancelled      = "cancelled"
 	SubscriptionResumed        = "resumed"
 )

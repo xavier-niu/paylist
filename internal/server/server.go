@@ -136,6 +136,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/subscriptions/{id}/undo", s.withSubscriptions(true, s.handleUndoRenewal))
 	mux.HandleFunc("PUT /api/subscriptions/{id}/renewals/{renewal}", s.withSubscriptions(true, s.handleUpdateRenewal))
 	mux.HandleFunc("POST /api/subscriptions/{id}/renewals/{renewal}/extra", s.withSubscriptions(true, s.handleAddRenewalExtra))
+	mux.HandleFunc("POST /api/subscriptions/{id}/renewals/{renewal}/refund", s.withSubscriptions(true, s.handleRefundRenewal))
+	mux.HandleFunc("POST /api/subscriptions/{id}/renewals/{renewal}/restore", s.withSubscriptions(true, s.handleRestoreRenewal))
 	mux.HandleFunc("GET /api/renewals", s.withSubscriptions(false, s.handleLedgerRenewals))
 	mux.HandleFunc("GET /api/renewals.csv", s.withSubscriptions(false, s.handleExportRenewals))
 	// A member's reports of the ledger; a viewer may have them too.

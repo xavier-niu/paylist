@@ -85,7 +85,10 @@ const unitName = (u: CycleUnit, n: number) =>
  * was, due on the same day). done() once it's cancelled, and once it's
  * resumed; closed() once it's cancelled, for the form it was asked from.
  */
-export function askCancel(ask: ReturnType<typeof useConfirm>[0], sub: Subscription, refund: (of?: Entry) => void, done: () => void, closed?: () => void) {
+/** How a renewal is refunded: through its entry (the Refund form), or, paid from a balance, by itself. */
+export type Refunder = { refund: (of?: Entry) => void; refundBalance: (r: LedgerRenewal) => void }
+
+export function askCancel(ask: ReturnType<typeof useConfirm>[0], sub: Subscription, refund: Refunder, done: () => void, closed?: () => void) {
   const due = sub.next_date <= today()
   ask({
     title: t("Cancel {name}?", { name: sub.name }),
@@ -114,19 +117,21 @@ export function askCancel(ask: ReturnType<typeof useConfirm>[0], sub: Subscripti
   })
 }
 
-/** Cancelled before it was due: the refund form, on its last renewal's entry (paid from a balance, it has none: nothing to refund). */
-async function refundLast(sub: Subscription, refund: (of?: Entry) => void) {
-  const last = (await api.renewals(sub.id)).find((r) => !r.skipped && !r.extra_of)
+/** Cancelled before it was due: the refund of its last renewal. */
+async function refundLast(sub: Subscription, refund: Refunder) {
+  const last = (await api.ledgerRenewals({ subscription: sub.id })).renewals.find((r) => !r.skipped && !r.extra_of)
   if (last) await refundRenewal(last, refund)
 }
 
 /**
- * The Refund form on a paid renewal's entry (paid from a balance, it has
- * none). Part of it back comes off it; all of it removes it, and, when it's
- * its subscription's latest, cancels the subscription (the server's doing).
+ * A paid renewal's refund: the Refund form on its entry; paid from a
+ * balance, its own, back to the balance. Part of it back comes off it; all
+ * of it removes it, and, when it's its subscription's latest, cancels the
+ * subscription (the server's doing).
  */
-export async function refundRenewal(r: Pick<Renewal, "entry_id" | "date">, refund: (of?: Entry) => void) {
-  if (!r.entry_id || !r.date) return
+export async function refundRenewal(r: LedgerRenewal, { refund, refundBalance }: Refunder) {
+  if (!r.entry_id) return refundBalance(r)
+  if (!r.date) return
   const { entries } = await api.entries(r.date.slice(0, 7))
   const e = entries.find((x) => x.id === r.entry_id)
   if (e) refund(e)
@@ -297,7 +302,7 @@ export function SubscriptionDialog({
   /** Its title only for screen readers: SubscriptionPopup's switch stands above it. */
   hideTitle?: boolean
 }) {
-  const { ledger, options, reloadOptions, bumpTable, canWrite, refund } = useApp()
+  const { ledger, options, reloadOptions, bumpTable, canWrite, refund, refundBalance } = useApp()
   const [ask, asking] = useConfirm()
   const [name, setName] = useState("")
   const [amount, setAmount] = useState("")
@@ -382,7 +387,7 @@ export function SubscriptionDialog({
     askCancel(
       ask,
       sub,
-      refund,
+      { refund, refundBalance },
       () => {
         void reloadOptions()
         bumpTable()
@@ -635,7 +640,7 @@ export function RenewDialog({
   /** Its title only for screen readers: SubscriptionPopup's switch stands above it. */
   hideTitle?: boolean
 }) {
-  const { ledger, options, reloadOptions, bumpTable, refund } = useApp()
+  const { ledger, options, reloadOptions, bumpTable, refund, refundBalance } = useApp()
   const [ask, asking] = useConfirm()
   const open = !!sub
   const [date, setDate] = useState("")
@@ -710,7 +715,7 @@ export function RenewDialog({
     askCancel(
       ask,
       sub,
-      refund,
+      { refund, refundBalance },
       () => {
         bumpTable()
         onDone()
@@ -856,8 +861,7 @@ export function RenewalEditDialog({
   /** Asked to add an extra cost to it (the form for that opens in this one's place). */
   onExtra?: (r: LedgerRenewal) => void
 }) {
-  const { ledger, bumpTable, options, refund } = useApp()
-  const [ask, asking] = useConfirm()
+  const { ledger, bumpTable, options, refund, refundBalance } = useApp()
   const shown = useLast(renewal)
   const [date, setDate] = useState("")
   const [amount, setAmount] = useState("")
@@ -1024,25 +1028,20 @@ export function RenewalEditDialog({
               </button>
             )}
             {/* What came back of it: part comes off it; all of the latest cancels its subscription. */}
-            {renewal?.entry_id && (
+            {renewal && !renewal.skipped && (
               <button
                 type="button"
                 className="btn ghost"
                 onClick={() => {
                   const x = renewal
                   onClose()
-                  void refundRenewal(x, refund).catch((e) => toast.error((e as Error).message))
+                  void refundRenewal(x, { refund, refundBalance }).catch((e) => toast.error((e as Error).message))
                 }}
               >
                 <Undo2Icon /> {t("Refund")}
               </button>
             )}
-            {/* Paid from a balance, there's nothing to refund: its subscription's latest is cancelled from here; or, cancelled, resumed (when it would renew next is still to come). */}
-            {renewal && sub && latestPaid(sub, renewal) && !sub.ended_on && !renewal.entry_id && (
-              <button type="button" className="btn ghost !text-red" onClick={() => askCancel(ask, sub, refund, bumpTable, onClose)}>
-                {t("Cancel subscription")}
-              </button>
-            )}
+            {/* Cancelled: resumed from here (when it would renew next is still to come). */}
             {renewal && sub && latestPaid(sub, renewal) && !!sub.ended_on && sub.next_date >= today() && (
               <button type="button" className="btn ghost" onClick={() => void resumeSubscription(sub, sub.next_date, bumpTable, onClose)}>
                 <RotateCcwIcon /> {t("Resume")}
@@ -1061,7 +1060,6 @@ export function RenewalEditDialog({
           </div>
         </form>
       </DialogContent>
-      {asking}
     </Dialog>
   )
 }
@@ -1212,6 +1210,118 @@ export function RenewalExtraDialog({ renewal, onClose }: { renewal: LedgerRenewa
               {busy && <Spinner className="size-3.5" />}
               {t("Add")}
             </button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/**
+ * The refund of a renewal paid from a balance: back to that balance, so
+ * nothing in the ledger, as paying it was. Part of it comes off it; all of
+ * it removes it, and, when it was its subscription's latest, cancels the
+ * subscription. Undo puts it back as it was.
+ */
+export function BalanceRefundDialog({ renewal, onClose }: { renewal: LedgerRenewal | null; onClose: () => void }) {
+  const { ledger, bumpTable } = useApp()
+  const r = useLast(renewal)
+  const [amount, setAmount] = useState("")
+  // Whether it's its subscription's latest renewal, and that still running: all of it back cancels it.
+  const [ends, setEnds] = useState(false)
+  const [busy, setBusy] = useState(false)
+  // In what it was paid in: its own currency, when it was another than the ledger's.
+  const cur = r?.orig_currency || ledger.currency
+  const total = r ? (r.orig_currency ? (r.orig_amount ?? 0) : (r.amount ?? 0)) : 0
+  useEffect(() => {
+    if (!renewal) return
+    setAmount(((renewal.orig_currency ? renewal.orig_amount : renewal.amount) ?? 0).toFixed(2))
+    setEnds(false)
+    let live = true
+    Promise.all([api.renewals(renewal.subscription_id), api.subscriptions()]).then(
+      ([rs, list]) => {
+        const latest = rs.find((x) => !x.extra_of)
+        const sub = list.subscriptions.find((x) => x.id === renewal.subscription_id)
+        if (live) setEnds(!renewal.extra_of && latest?.id === renewal.id && !!sub && !sub.ended_on)
+      },
+      () => {},
+    )
+    return () => {
+      live = false
+    }
+  }, [renewal])
+
+  const n = parseAmount(amount)
+  const all = Number.isFinite(n) && Math.round(n * 100) === Math.round(total * 100)
+  const ready = !!r && Number.isFinite(n) && n > 0 && Math.round(n * 100) <= Math.round(total * 100)
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!r || !ready || busy) return
+    setBusy(true)
+    try {
+      const was = r
+      const res = await api.refundBalanceRenewal(was.subscription_id, was.id, all ? undefined : n)
+      if (res.removed) {
+        toast.success(res.cancelled ? t("Refunded {name}: it's cancelled.", { name: was.name }) : t("Refunded {amount} of {name}.", { amount: money(total, cur), name: was.name }), {
+          action: {
+            label: t("Undo"),
+            onClick: () => {
+              api.restoreRenewal(was.subscription_id, was.id).then(bumpTable, (err) => toast.error((err as Error).message))
+            },
+          },
+        })
+      } else if (res.reduced) {
+        toast.success(t("Refunded {amount} of {name}: it's {left} now.", { amount: money(n, cur), name: was.name, left: money(res.reduced.amount ?? 0, ledger.currency) }), {
+          action: {
+            label: t("Undo"),
+            onClick: () => {
+              api
+                .updateRenewal(was.subscription_id, was.id, { amount: was.amount ?? 0, ...(was.orig_currency ? { orig_amount: was.orig_amount, orig_currency: was.orig_currency } : {}) })
+                .then(bumpTable, (err) => toast.error((err as Error).message))
+            },
+          },
+        })
+      }
+      bumpTable()
+      onClose()
+    } catch (err) {
+      toast.error((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog open={!!renewal} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className={sheet}>
+        <form onSubmit={save} className="min-w-0">
+          <div className="px-7 pt-6 pb-1">
+            <DialogTitle className="flex items-center gap-2 text-[13px] font-normal text-ink-2">
+              <Undo2Icon aria-hidden="true" className="size-4" /> {t("Refund")}
+            </DialogTitle>
+            <div className="mt-2 text-[17px] font-semibold">{r?.name}</div>
+            <DialogDescription className="mt-0.5 text-[13px] text-ink-2">
+              {r && t("Paid {amount} on {date}", { amount: money(total, cur), date: dateLabel(r.date ?? r.due_date) }) + " · " + t("Balance")}
+            </DialogDescription>
+          </div>
+          <div className="grid gap-0.5 px-7 pt-3 pb-5">
+            <Line icon={<Undo2Icon />} label={t("Refund")} htmlFor="balance-refund">
+              <span className={cn("flex items-center gap-1.5 px-2", box)}>
+                <span className="text-muted-foreground">{currencySymbol(cur)}</span>
+                <input id="balance-refund" name="amount" autoComplete="off" autoFocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} onBlur={() => setAmount(settleAmount)} placeholder="0.00" className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
+                <Sum text={amount} />
+              </span>
+            </Line>
+          </div>
+          <div className="sticky bottom-0 z-10 flex items-center gap-1.5 border-t border-rule bg-sheet px-5 py-3.5">
+            <span className="ml-auto flex items-center gap-1.5">
+              <button type="button" className="btn ghost" onClick={onClose}>
+                {t("Close")}
+              </button>
+              <button type="submit" className="btn" disabled={!ready || busy}>
+                {busy && <Spinner className="size-3.5" />}
+                {!all ? t("Refund part") : ends ? t("Refund and cancel") : t("Refund")}
+              </button>
+            </span>
           </div>
         </form>
       </DialogContent>

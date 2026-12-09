@@ -3,6 +3,7 @@ import { BotIcon, CheckIcon, ChevronsUpDownIcon, LayoutDashboardIcon, LogOutIcon
 import { toast } from "sonner"
 
 import { EntryDialog } from "@/components/entry-dialog"
+import { BalanceRefundDialog } from "@/components/subscription-dialogs"
 import { NewLedgerDialog } from "@/components/ledger-dialog"
 import { RenewalBar } from "@/components/renewal-bar"
 import { LedgerSettingsDialog } from "@/components/ledger-settings"
@@ -17,7 +18,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/ui/spinner"
 import { Toaster } from "@/components/ui/sonner"
-import { api, money, monthLabel, plainAmount, setCurrentLedger, setSignedOutHandler, thisMonth, type Config, type Entry, type GroupTotal, type Ledger, type ModelSettings, type MonthTotal, type Options, type Subscription, type User } from "@/lib/api"
+import { api, money, monthLabel, plainAmount, setCurrentLedger, setSignedOutHandler, thisMonth, type Config, type Entry, type GroupTotal, type Ledger, type LedgerRenewal, type ModelSettings, type MonthTotal, type Options, type Subscription, type User } from "@/lib/api"
 import { AppContext, applyTheme, type AppState } from "@/lib/state"
 import { loadPinyin } from "@/lib/search"
 import * as agentRuns from "@/lib/agent-runs"
@@ -109,6 +110,8 @@ export function App() {
   const [form, setForm] = useState<{ open: boolean; entry?: Entry | null }>({ open: false })
   const [refunding, setRefunding] = useState(false)
   const [refundOf, setRefundOf] = useState<Entry | null>(null)
+  // A renewal paid from a balance being refunded.
+  const [balanceRefund, setBalanceRefund] = useState<LedgerRenewal | null>(null)
 
   useEffect(() => {
     // A new page closes the phone menu, whatever led there.
@@ -317,6 +320,7 @@ export function App() {
       setRefundOf(of ?? null)
       setRefunding(true)
     },
+    refundBalance: setBalanceRefund,
   }
 
   const signOut = async () => {
@@ -533,6 +537,7 @@ export function App() {
       </div>
       <EntryDialog open={form.open} entry={form.entry} onOpenChange={(open) => setForm((f) => ({ ...f, open }))} />
       <EntryDialog refund of={refundOf} open={refunding} onOpenChange={setRefunding} />
+      <BalanceRefundDialog renewal={balanceRefund} onClose={() => setBalanceRefund(null)} />
       <LedgerSettingsDialog id={ledgerSettings} onClose={closeLedgerSettings} />
       <NewLedgerDialog open={newLedger} onOpenChange={setNewLedger} currency={ledger.currency} onCreated={(l) => void reloadLedgers(l.id)} />
       <Toaster position="bottom-center" />

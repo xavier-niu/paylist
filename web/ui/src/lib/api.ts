@@ -116,7 +116,7 @@ export interface EntryEvent {
 
 /** A step in a subscription's history: as an entry's, its own actions. */
 export type SubscriptionEvent = Omit<EntryEvent, "action"> & {
-  action: "created" | "changed" | "renewed" | "skipped" | "undone" | "renewal_changed" | "entry_deleted" | "entry_restored" | "extra_added" | "extra_removed" | "cancelled" | "resumed"
+  action: "created" | "changed" | "renewed" | "skipped" | "undone" | "renewal_changed" | "entry_deleted" | "entry_restored" | "extra_added" | "extra_removed" | "refunded" | "restored" | "cancelled" | "resumed"
 }
 
 /** What a refund did: deleted a purchase, added a negative amount, or found several to pick from. */
@@ -575,6 +575,11 @@ export const api = {
   },
   /** Puts a confirmed renewal right: when it was paid, what it came to. Its entry changes with it. */
   /** An extra cost of a renewal: added onto it when paid as it was (the renewal comes back), or an entry of its own (that extra comes back). */
+  /** Refunds a renewal paid from a balance: part (amount, in its currency), or all of it. */
+  refundBalanceRenewal: (subscription: number, id: number, amount?: number) =>
+    request<{ reduced?: LedgerRenewal; removed?: Renewal; cancelled?: Subscription }>("POST", `/api/subscriptions/${subscription}/renewals/${id}/refund`, { amount, today: today() }),
+  /** Takes back a balance renewal's refund in full. */
+  restoreRenewal: (subscription: number, id: number) => request<LedgerRenewal>("POST", `/api/subscriptions/${subscription}/renewals/${id}/restore`, { today: today() }),
   addRenewalExtra: (subscription: number, id: number, r: { amount: number; orig_amount?: number; orig_currency?: string; in_ledger?: boolean; card?: string; date?: string; note?: string }) =>
     request<LedgerRenewal>("POST", `/api/subscriptions/${subscription}/renewals/${id}/extra`, { ...r, today: today() }),
   updateRenewal: (subscription: number, id: number, r: RenewalInput) => request<LedgerRenewal>("PUT", `/api/subscriptions/${subscription}/renewals/${id}`, r),

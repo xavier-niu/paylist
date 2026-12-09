@@ -402,6 +402,12 @@ func refundRenewal(ctx context.Context, tx *sql.Tx, entryID, cents int64, date s
 	if err != nil {
 		return err
 	}
+	return takeOffRenewal(ctx, tx, rn, cents, date, orig, origCur, back)
+}
+
+// takeOffRenewal brings a renewal down to cents (and orig) by what came back
+// of it, back, kept with what came back before.
+func takeOffRenewal(ctx context.Context, tx *sql.Tx, rn *Renewal, cents int64, date string, orig sql.NullInt64, origCur string, back int64) error {
 	var had int64
 	if rn.Refunded != nil {
 		had, _ = toCents(*rn.Refunded)
@@ -411,7 +417,7 @@ func refundRenewal(ctx context.Context, tx *sql.Tx, entryID, cents int64, date s
 	if err := setRenewal(context.WithValue(ctx, renewalExtraKey{}, x), tx, rn, cents, date, orig, origCur); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE subscription_renewals SET refunded = ? WHERE id = ?`, had+back, rn.ID)
+	_, err := tx.ExecContext(ctx, `UPDATE subscription_renewals SET refunded = ? WHERE id = ?`, had+back, rn.ID)
 	return err
 }
 

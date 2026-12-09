@@ -347,6 +347,15 @@ var migrations = []string{
 	// An extra cost of a renewal, paid another way than it: a row of its
 	// own beside it (which renewal's), no renewal itself.
 	`ALTER TABLE subscription_renewals ADD COLUMN extra_of INTEGER;`,
+	// A renewal paid from a balance refunded in full, as it was, to be
+	// brought back (it has no entry to come back with).
+	`CREATE TABLE deleted_renewals (
+		id              INTEGER PRIMARY KEY,
+		ledger_id       INTEGER NOT NULL REFERENCES ledgers(id) ON DELETE CASCADE,
+		subscription_id INTEGER NOT NULL,
+		renewal         TEXT NOT NULL,
+		deleted_at      TEXT NOT NULL
+	);`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {
