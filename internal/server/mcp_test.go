@@ -275,6 +275,17 @@ func TestMCPSubscriptions(t *testing.T) {
 	if msg != "" || *r.Renewal.Amount != 60.1 || *r.Renewal.OrigAmount != 9 || r.Renewal.OrigCurrency != "USD" {
 		t.Fatalf("change in USD: %s %+v", msg, r.Renewal)
 	}
+	// An extra cost in its currency, USD, paid as it was: onto it, in both currencies (1 USD on Nov 20: 6.68).
+	r, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": sp, "action": "extra", "amount": 1, "date": "2026-11-20"})
+	if msg != "" || r.Renewal.ExtraOf != nil || *r.Renewal.Amount != 66.78 || *r.Renewal.OrigAmount != 10 || r.Renewal.OrigCurrency != "USD" {
+		t.Fatalf("extra in USD: %s %+v", msg, r.Renewal)
+	}
+	// In the ledger's currency instead: an extra of its own.
+	r, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": sp, "action": "extra", "amount": 5, "currency": "CNY", "date": "2026-11-20"})
+	if msg != "" || r.Renewal.ExtraOf == nil || *r.Renewal.Amount != 5 || r.Renewal.OrigAmount != nil || r.Renewal.EntryID != nil {
+		t.Fatalf("extra in CNY: %s %+v", msg, r.Renewal)
+	}
+	callTool[renewed](t, s, "renew_subscription", map[string]any{"id": sp, "action": "undo", "renewal_id": r.Renewal.ID})
 	if _, msg := callTool[renewed](t, s, "renew_subscription", map[string]any{"id": sp, "action": "change", "amount": 9}); !strings.Contains(msg, "renewal_id") {
 		t.Errorf("change without renewal_id: %q", msg)
 	}

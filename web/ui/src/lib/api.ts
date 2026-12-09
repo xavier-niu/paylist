@@ -575,7 +575,7 @@ export const api = {
   },
   /** Puts a confirmed renewal right: when it was paid, what it came to. Its entry changes with it. */
   /** An extra cost of a renewal: added onto it when paid as it was (the renewal comes back), or an entry of its own (that extra comes back). */
-  addRenewalExtra: (subscription: number, id: number, r: { amount: number; in_ledger?: boolean; card?: string; date?: string; note?: string }) =>
+  addRenewalExtra: (subscription: number, id: number, r: { amount: number; orig_amount?: number; orig_currency?: string; in_ledger?: boolean; card?: string; date?: string; note?: string }) =>
     request<LedgerRenewal>("POST", `/api/subscriptions/${subscription}/renewals/${id}/extra`, { ...r, today: today() }),
   updateRenewal: (subscription: number, id: number, r: RenewalInput) => request<LedgerRenewal>("PUT", `/api/subscriptions/${subscription}/renewals/${id}`, r),
   /** Takes back the latest renewal, deleting the entry it added; with renewal, only if that one is still the latest. */

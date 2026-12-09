@@ -4,15 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"math"
 	"strings"
 	"time"
 )
 
 // An extra cost is what a subscription came to beyond its renewal, in the
 // cycle that renewal paid for: a phone plan's calls past its allowance, say.
-// Paid the same way as the renewal, it's added onto it: its amount, and its
-// entry's, grow by it. Paid another way, it's an entry of its own, kept
+// Paid the same way as the renewal, and in its currency, it's added onto it:
+// its amount, and its entry's, grow by it. Paid another way, or in another
+// currency, it's an entry of its own, kept
 // beside the renewal as an extra of it (extra_of): listed with the renewals
 // and counted in what the subscription came to, but no renewal itself, so it
 // moves nothing along, and the subscription's amount stays as it is.
@@ -21,8 +21,8 @@ import (
 type ExtraInput struct {
 	// Amount is what it came to, in the ledger's currency: more than zero.
 	Amount float64 `json:"amount"`
-	// OrigAmount and OrigCurrency are what it was in another currency, kept
-	// when it's an entry of its own.
+	// OrigAmount and OrigCurrency are what it was in another currency than
+	// the ledger's. Left out, it was paid in the ledger's.
 	OrigAmount   *float64 `json:"orig_amount"`
 	OrigCurrency *string  `json:"orig_currency"`
 	// InLedger and Card are how it was paid: as its renewal when nil.
@@ -78,19 +78,24 @@ func (s *Store) AddRenewalExtra(ctx context.Context, ledgerID, subscriptionID, i
 	if in.Card != nil {
 		card = strings.TrimSpace(*in.Card)
 	}
-	same := inLedger == (was.EntryID != nil) && (!inLedger || strings.EqualFold(card, was.Card))
+	extraOrig, extraCur, err := origFields(in.OrigAmount, in.OrigCurrency)
+	if err != nil {
+		return nil, err
+	}
+	// The same way: the same card (or a balance, as it was), in the same currency.
+	same := inLedger == (was.EntryID != nil) && (!inLedger || strings.EqualFold(card, was.Card)) && extraCur == was.OrigCurrency
 	if !same {
 		return s.addExtraOfItsOwn(ctx, tx, ledgerID, was, cents, inLedger, card, note, in, today)
 	}
 
-	// Onto the renewal: it comes to that much more, what it was in another currency with it.
+	// Onto the renewal: it comes to that much more, and in its own currency too.
 	had, _ := toCents(*was.Amount)
 	total := had + cents
 	var orig sql.NullInt64
 	origCur := ""
-	if was.OrigAmount != nil && had > 0 {
+	if was.OrigAmount != nil && extraCur != "" {
 		o, _ := toCents(*was.OrigAmount)
-		orig, origCur = sql.NullInt64{Int64: int64(math.Round(float64(o) * float64(total) / float64(had))), Valid: true}, was.OrigCurrency
+		orig, origCur = sql.NullInt64{Int64: o + extraOrig.Int64, Valid: true}, was.OrigCurrency
 	}
 	x := &renewalExtra{id: id, c: change{}}
 	x.c.add("extra", nil, roundCents(fromCents(cents)))
@@ -182,6 +187,9 @@ func (s *Store) addExtraOfItsOwn(ctx context.Context, tx *sql.Tx, ledgerID int64
 	c.add("due_date", nil, was.DueDate)
 	c.add("date", nil, date)
 	c.add("paid", nil, roundCents(fromCents(cents)))
+	if origCur != "" {
+		c.add("orig", nil, origText(orig, origCur))
+	}
 	if inLedger {
 		c.add("card", nil, card)
 	} else {

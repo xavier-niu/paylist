@@ -1081,6 +1081,9 @@ export function RenewalExtraDialog({ renewal, onClose }: { renewal: LedgerRenewa
   const [card, setCard] = useState("")
   const [date, setDate] = useState(today())
   const [note, setNote] = useState("")
+  // In the renewal's currency, unless it was another; without a rate for it, what it came to in the ledger's, typed.
+  const [cur, setCur] = useState(ledger.currency)
+  const [inLedgerCur, setInLedgerCur] = useState("")
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     if (!renewal) return
@@ -1089,19 +1092,33 @@ export function RenewalExtraDialog({ renewal, onClose }: { renewal: LedgerRenewa
     setCard(renewal.card)
     setDate(today())
     setNote("")
-  }, [renewal])
+    setCur(renewal.orig_currency || ledger.currency)
+    setInLedgerCur("")
+  }, [renewal, ledger.currency])
 
-  const n = parseAmount(amount)
-  const ready = !!r && Number.isFinite(n) && n > 0 && date !== ""
-  // Paid as the renewal was: onto it. Another way: an entry of its own, which has its day.
-  const same = !!r && inLedger === !!r.entry_id && (!inLedger || card === r.card)
+  // Paid as the renewal was, and in its currency: onto it. Another way: an entry of its own, which has its day.
+  const same = !!r && inLedger === !!r.entry_id && (!inLedger || card === r.card) && (cur === ledger.currency ? "" : cur) === (r.orig_currency || "")
+  const foreign = cur !== ledger.currency
+  // Onto the renewal, at the rate of the day it was paid; of its own, of the day the extra was.
+  const fx = useRate(!!renewal, cur, ledger.currency, same ? (r?.date ?? date) : date)
+  const typed = parseAmount(amount)
+  const noRate = foreign && !!fx?.error
+  const n = !foreign ? typed : fx?.rate && Number.isFinite(typed) ? Math.round(typed * fx.rate.rate * 100) / 100 : noRate ? parseAmount(inLedgerCur) : NaN
+  const ready = !!r && Number.isFinite(n) && n > 0 && date !== "" && (!foreign || (Number.isFinite(typed) && typed > 0))
   const save = async (e: FormEvent) => {
     e.preventDefault()
     if (!r || !ready || busy) return
     setBusy(true)
     try {
-      await api.addRenewalExtra(r.subscription_id, r.id, { amount: n, in_ledger: inLedger, ...(inLedger ? { card } : {}), ...(same ? {} : { date }), note: note.trim() })
-      toast.success(t("Added an extra cost of {amount} to {name}.", { amount: money(n, ledger.currency), name: r.name }))
+      await api.addRenewalExtra(r.subscription_id, r.id, {
+        amount: n,
+        ...(foreign ? { orig_amount: typed, orig_currency: cur } : {}),
+        in_ledger: inLedger,
+        ...(inLedger ? { card } : {}),
+        ...(same ? {} : { date }),
+        note: note.trim(),
+      })
+      toast.success(t("Added an extra cost of {amount} to {name}.", { amount: foreign ? money(typed, cur) : money(n, ledger.currency), name: r.name }))
       bumpTable()
       onClose()
     } catch (err) {
@@ -1126,11 +1143,39 @@ export function RenewalExtraDialog({ renewal, onClose }: { renewal: LedgerRenewa
           <div className="grid gap-0.5 px-7 pt-3 pb-5">
             <Line icon={<HashIcon />} label={t("Amount")} htmlFor="extra-amount">
               <span className={cn("flex items-center gap-1.5 px-2", box)}>
-                <span className="text-muted-foreground">{currencySymbol(ledger.currency)}</span>
+                <span className="text-muted-foreground">{currencySymbol(cur)}</span>
                 <input id="extra-amount" name="amount" autoComplete="off" autoFocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} onBlur={() => setAmount(settleAmount)} placeholder="0.00" className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
                 <Sum text={amount} />
               </span>
             </Line>
+            <Line icon={<CoinsIcon />} label={t("Currency")}>
+              <ChoiceSelect
+                id="extra-currency"
+                value={cur}
+                choices={[...new Set([ledger.currency, ...(r?.orig_currency ? [r.orig_currency] : []), ...CURRENCIES])]}
+                onChange={setCur}
+                label={t("Currency")}
+                className={cn("h-[34px] w-fit cursor-pointer px-2 text-left text-[14px]", box)}
+              />
+            </Line>
+            {foreign && (
+              <Hint id="extra-converted" tone={fx?.error ? "red" : undefined}>
+                {!fx
+                  ? t("Getting the rate…")
+                  : fx.error
+                    ? fx.error
+                    : (Number.isFinite(n) ? "≈ " + money(n, ledger.currency) + " · " : "") + t("1 {from} = {rate} {to}", { from: cur, rate: String(+fx.rate!.rate.toPrecision(6)), to: ledger.currency })}
+              </Hint>
+            )}
+            {noRate && (
+              <Line icon={<HashIcon />} label={t("In {currency}", { currency: ledger.currency })} htmlFor="extra-ledger-amount">
+                <span className={cn("flex items-center gap-1.5 px-2", box)}>
+                  <span className="text-muted-foreground">{currencySymbol(ledger.currency)}</span>
+                  <input id="extra-ledger-amount" inputMode="decimal" value={inLedgerCur} onChange={(e) => setInLedgerCur(e.target.value)} onBlur={() => setInLedgerCur(settleAmount)} placeholder={t("What it came to")} className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
+                  <Sum text={inLedgerCur} />
+                </span>
+              </Line>
+            )}
             <Line icon={<CreditCardIcon />} label={t("Paid with")}>
               <OptionSelect
                 kind="card"

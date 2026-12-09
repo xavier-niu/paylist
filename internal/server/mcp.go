@@ -233,7 +233,7 @@ type mcpRenewIn struct {
 	RenewalID int64    `json:"renewal_id,omitempty" jsonschema:"change: the renewal's id, from list_renewals (or list_subscriptions with id). extra: the renewal it's an extra cost of; the latest paid when left out. undo: an extra cost's id, to remove it alone; left out, the latest renewal is taken back"`
 	Date      string   `json:"date,omitempty" jsonschema:"confirm: when it was paid, YYYY-MM-DD; the day it was due when left out. change: when it was paid, unchanged when left out. extra: when it was paid, for one paid another way than its renewal; today when left out"`
 	Amount    *float64 `json:"amount,omitempty" jsonschema:"confirm: what was paid, in currency; the subscription's amount when left out. It becomes the subscription's amount, for the renewals after. change: what it really came to, in currency; unchanged when left out (the subscription's amount stays as it is, unless from_now_on)"`
-	Currency  string   `json:"currency,omitempty" jsonschema:"confirm, change or extra: the currency amount is in; the subscription's when left out (extra: the ledger's). Another than the ledger's is converted at the date's rate, and what was paid kept beside it; if no rate can be found, give the amount in the ledger's currency"`
+	Currency  string   `json:"currency,omitempty" jsonschema:"confirm, change or extra: the currency amount is in; the subscription's when left out (extra: the renewal's). Another than the ledger's is converted at the date's rate, and what was paid kept beside it; if no rate can be found, give the amount in the ledger's currency"`
 	InLedger  *bool    `json:"in_ledger,omitempty" jsonschema:"confirm: whether it adds an entry to the ledger; the subscription's setting when left out (false: paid from a balance). change: how it was paid: true, with a card, adds its entry when it had none; false, from a balance, deletes its entry (it can be brought back); unchanged when left out"`
 	Type      *string  `json:"type,omitempty" jsonschema:"confirm or change: the entry's type; the subscription's when left out (change: unchanged)"`
 	Card      *string  `json:"card,omitempty" jsonschema:"confirm or change: the entry's card; the subscription's when left out (change: unchanged)"`
@@ -282,7 +282,11 @@ func (s *Server) mcpRenewalExtra(ctx context.Context, l *store.Ledger, in mcpRen
 	if date == "" {
 		date = today.Format("2006-01-02")
 	}
+	// In the renewal's currency, unless said otherwise.
 	cur := l.Currency
+	if rs[i].OrigCurrency != "" {
+		cur = rs[i].OrigCurrency
+	}
 	if c := strings.TrimSpace(in.Currency); c != "" {
 		cur = strings.ToUpper(c)
 	}
@@ -878,7 +882,7 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 			"Change puts right a renewal confirmed before (renewal_id, from list_renewals): when it was paid (date), what it came to (amount), how it was paid (in_ledger, card, type) and its note (note, such as why); the entry it added changes with it. " +
 			"Ask the user whether the renewals after should cost the same: from_now_on true makes what it came to the subscription's amount too; else only this renewal changes and the subscription's amount stays. " +
 			"Extra records what a renewal came to beyond itself, in the cycle it paid for (a phone plan's calls past its allowance): amount, for the renewal renewal_id (the latest paid when left out). " +
-			"Paid as the renewal was (the same card, or a balance as it was: in_ledger and card left out), it's added onto the renewal and its entry; paid another way (card, or in_ledger), it's an entry of its own on its date, listed with the renewals as an extra (extra_of). " +
+			"Paid as the renewal was (the same card, or a balance as it was: in_ledger and card left out) and in its currency (currency left out: the renewal's), it's added onto the renewal and its entry; paid another way (card, or in_ledger) or in another currency, it's an entry of its own on its date, listed with the renewals as an extra (extra_of). " +
 			"Either way the subscription's amount and when it renews next stay as they are. Undo with an extra's renewal_id removes that extra and its entry. " +
 			"(An entry a renewal added, changed with update_entry, takes its renewal along too.)",
 		Annotations: &mcp.ToolAnnotations{Title: "Renew a subscription", DestructiveHint: &yes, OpenWorldHint: &no},
