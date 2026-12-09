@@ -103,8 +103,18 @@ export function SubscriptionHistory({ sub }: { sub: Subscription }) {
         const lines = Object.entries(c)
           .filter(([f]) => f !== "due_date")
           .map(([f, [before, after]]) => {
-            const v = (x: unknown) => (x === null || x === undefined || x === "" ? "—" : f === "paid" ? money(Number(x), ledger.currency) : f === "date" ? dateLabel(String(x)) : String(x))
-            const label = f === "paid" ? t("Paid") : f === "date" ? t("Paid on") : f === "orig" ? t("In another currency") : f === "note" ? t("Note") : f
+            const v = (x: unknown) =>
+              x === null || x === undefined || x === ""
+                ? "—"
+                : f === "paid"
+                  ? money(Number(x), ledger.currency)
+                  : f === "date"
+                    ? dateLabel(String(x))
+                    : f === "paid_with"
+                      ? x === "card" ? t("Card") : t("Balance")
+                      : String(x)
+            const labels: Record<string, string> = { paid: t("Paid"), date: t("Paid on"), orig: t("In another currency"), note: t("Note"), paid_with: t("Paid with"), card: t("Card"), type: t("Type") }
+            const label = labels[f] ?? f
             return `${label}: ${v(before)} → ${v(after)}`
           })
         return { head: tParts("{who} changed the renewal due {date}", { who: who(ev), date: due }), lines }

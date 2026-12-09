@@ -33,6 +33,14 @@ type RenewalInput struct {
 	// FromNowOn makes what it came to (in its subscription's currency) its
 	// subscription's amount, for the renewals after; else only it changes.
 	FromNowOn bool `json:"from_now_on"`
+	// InLedger is how it was paid: with a card, an entry in the ledger
+	// (added when it had none); or from a balance, no entry (its entry
+	// deleted, kept to be brought back). Nil: as it is.
+	InLedger *bool `json:"in_ledger"`
+	// Type and Card are its entry's, when it has or gets one; with none,
+	// its subscription's when nil.
+	Type *string `json:"type"`
+	Card *string `json:"card"`
 }
 
 // LedgerRenewal is a renewal with its subscription's name, and the type
@@ -166,6 +174,23 @@ func (s *Store) UpdateRenewal(ctx context.Context, ledgerID, subscriptionID, id 
 			extra.c.add("note", was.Note, note)
 		}
 	}
+	// How it was paid: told with the rest; the entry added or deleted at the end (finishRenewal).
+	switch {
+	case in.InLedger != nil && !*in.InLedger && was.EntryID != nil:
+		extra.c.add("paid_with", "card", "balance")
+		extra.toBalance = true
+	case in.InLedger != nil && *in.InLedger && was.EntryID == nil:
+		extra.c.add("paid_with", "balance", "card")
+		extra.toCard = true
+	}
+	if was.EntryID != nil && !extra.toBalance {
+		if in.Card != nil && strings.TrimSpace(*in.Card) != was.Card {
+			extra.c.add("card", was.Card, strings.TrimSpace(*in.Card))
+		}
+		if in.Type != nil && strings.TrimSpace(*in.Type) != was.Type {
+			extra.c.add("type", was.Type, strings.TrimSpace(*in.Type))
+		}
+	}
 	ctx = context.WithValue(ctx, renewalExtraKey{}, extra)
 	if in.Amount != nil {
 		cents, err := toCents(*in.Amount)
@@ -179,6 +204,9 @@ func (s *Store) UpdateRenewal(ctx context.Context, ledgerID, subscriptionID, id 
 	if was.EntryID != nil {
 		// Through its entry, which brings the renewal along (syncRenewal).
 		ein := EntryInput{Amount: in.Amount, Date: in.Date, OrigAmount: in.OrigAmount, OrigCurrency: in.OrigCurrency}
+		if !extra.toBalance {
+			ein.Type, ein.Card = in.Type, in.Card
+		}
 		switch err := s.updateEntry(ctx, tx, ledgerID, *was.EntryID, ein); {
 		case errors.Is(err, ErrNotFound):
 			// Its entry is gone (deleted since): the renewal by itself.
@@ -231,6 +259,8 @@ type renewalExtra struct {
 	id   int64
 	c    change
 	told bool
+	// How it was paid changes: its entry deleted, or one added.
+	toBalance, toCard bool
 }
 
 type renewalExtraKey struct{}
@@ -249,6 +279,11 @@ func (s *Store) finishRenewal(ctx context.Context, tx *sql.Tx, ledgerID, subscri
 			return nil, err
 		}
 	}
+	if extra.toBalance || extra.toCard {
+		if err := s.repayRenewal(ctx, tx, ledgerID, subscriptionID, id, in, extra.toCard); err != nil {
+			return nil, err
+		}
+	}
 	if in.FromNowOn {
 		if err := s.renewFromNowOn(ctx, tx, ledgerID, subscriptionID, id); err != nil {
 			return nil, err
@@ -258,6 +293,48 @@ func (s *Store) finishRenewal(ctx context.Context, tx *sql.Tx, ledgerID, subscri
 		return nil, err
 	}
 	return s.getLedgerRenewal(ctx, s.db, ledgerID, subscriptionID, id)
+}
+
+// repayRenewal changes how a renewal was paid: with a card, an entry for it
+// as confirming adds (its subscription's name; the type and card given, else
+// its subscription's); from a balance, its entry deleted, kept to be brought
+// back, as one deleted in the ledger is.
+func (s *Store) repayRenewal(ctx context.Context, tx *sql.Tx, ledgerID, subscriptionID, id int64, in RenewalInput, withCard bool) error {
+	rn, err := scanRenewal(tx.QueryRowContext(ctx, `SELECT `+renewalCols+` FROM subscription_renewals r WHERE r.id = ?`, id))
+	if err != nil {
+		return err
+	}
+	if !withCard {
+		if rn.EntryID == nil {
+			return nil
+		}
+		_, err := s.deleteEntries(ctx, tx, ledgerID, []int64{*rn.EntryID}, EntryDeleted)
+		return err
+	}
+	var name, typ, card string
+	if err := tx.QueryRowContext(ctx, `SELECT name, type, card FROM subscriptions WHERE ledger_id = ? AND id = ?`, ledgerID, subscriptionID).Scan(&name, &typ, &card); err != nil {
+		return err
+	}
+	if in.Type != nil {
+		typ = *in.Type
+	}
+	if in.Card != nil {
+		card = *in.Card
+	}
+	amount := 0.0
+	if rn.Amount != nil {
+		amount = *rn.Amount
+	}
+	ein := EntryInput{Name: &name, Amount: &amount, Date: &rn.Date, Type: &typ, Card: &card}
+	if rn.OrigCurrency != "" && rn.OrigAmount != nil {
+		ein.OrigAmount, ein.OrigCurrency = rn.OrigAmount, &rn.OrigCurrency
+	}
+	eid, err := s.insertEntry(ctx, tx, ledgerID, ein)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE subscription_renewals SET entry_id = ? WHERE id = ?`, eid, id)
+	return err
 }
 
 // renewFromNowOn makes what a renewal came to its subscription's amount: in

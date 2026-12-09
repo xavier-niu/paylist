@@ -636,6 +636,31 @@ func TestUpdateRenewal(t *testing.T) {
 		t.Fatalf("amount alone: %+v", r)
 	}
 
+	// Paid with a card after all: an entry for it, the card given; and back to the balance: the entry deleted.
+	r, err = st.UpdateRenewal(ctx, L, icloud.ID, ic.ID, RenewalInput{InLedger: ptr(true), Card: ptr("Visa")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.EntryID == nil || r.Card != "Visa" {
+		t.Fatalf("with a card: %+v", r)
+	}
+	if e, _ := st.GetEntry(ctx, L, *r.EntryID); e.Name != "iCloud" || e.Amount != 44 || e.Date != r.Date || e.Card != "Visa" {
+		t.Errorf("its new entry: %+v", e)
+	}
+	if h, _ := st.SubscriptionHistory(ctx, L, icloud.ID); h[len(h)-1].Changes["paid_with"][1] != "card" {
+		t.Errorf("history, with a card: %+v", h[len(h)-1])
+	}
+	added := *r.EntryID
+	if r, _ = st.UpdateRenewal(ctx, L, icloud.ID, ic.ID, RenewalInput{Card: ptr("Amex")}); r.Card != "Amex" {
+		t.Errorf("another card: %+v", r)
+	}
+	if r, err = st.UpdateRenewal(ctx, L, icloud.ID, ic.ID, RenewalInput{InLedger: ptr(false)}); err != nil || r.EntryID != nil || *r.Amount != 44 {
+		t.Fatalf("from a balance: %v %+v", err, r)
+	}
+	if _, err := st.GetEntry(ctx, L, added); err != ErrNotFound {
+		t.Errorf("its entry after: %v", err)
+	}
+
 	// Refused: a skipped one, below zero, another subscription's, another ledger's.
 	if _, err := st.UpdateRenewal(ctx, L, nf.ID, all[1].ID, RenewalInput{Amount: ptr(1.0)}); err != ErrRenewalSkipped {
 		t.Errorf("skipped: %v", err)

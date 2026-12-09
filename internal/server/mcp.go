@@ -234,9 +234,9 @@ type mcpRenewIn struct {
 	Date      string   `json:"date,omitempty" jsonschema:"confirm: when it was paid, YYYY-MM-DD; the day it was due when left out. change: when it was paid, unchanged when left out"`
 	Amount    *float64 `json:"amount,omitempty" jsonschema:"confirm: what was paid, in currency; the subscription's amount when left out. It becomes the subscription's amount, for the renewals after. change: what it really came to, in currency; unchanged when left out (the subscription's amount stays as it is, unless from_now_on)"`
 	Currency  string   `json:"currency,omitempty" jsonschema:"confirm or change: the currency amount is in; the subscription's when left out. Another than the ledger's is converted at the date's rate, and what was paid kept beside it; if no rate can be found, give the amount in the ledger's currency"`
-	InLedger  *bool    `json:"in_ledger,omitempty" jsonschema:"confirm: whether it adds an entry to the ledger; the subscription's setting when left out (false: paid from a balance)"`
-	Type      *string  `json:"type,omitempty" jsonschema:"confirm: the entry's type; the subscription's when left out"`
-	Card      *string  `json:"card,omitempty" jsonschema:"confirm: the entry's card; the subscription's when left out"`
+	InLedger  *bool    `json:"in_ledger,omitempty" jsonschema:"confirm: whether it adds an entry to the ledger; the subscription's setting when left out (false: paid from a balance). change: how it was paid: true, with a card, adds its entry when it had none; false, from a balance, deletes its entry (it can be brought back); unchanged when left out"`
+	Type      *string  `json:"type,omitempty" jsonschema:"confirm or change: the entry's type; the subscription's when left out (change: unchanged)"`
+	Card      *string  `json:"card,omitempty" jsonschema:"confirm or change: the entry's card; the subscription's when left out (change: unchanged)"`
 	NextDate  string   `json:"next_date,omitempty" jsonschema:"confirm or skip: when it renews after, YYYY-MM-DD; the subscription's following date when left out (the same day of the month, or a shorter month's last)"`
 	Note      *string  `json:"note,omitempty" jsonschema:"change: the renewal's note, such as why it was put right (up to 500 characters); unchanged when left out, empty to clear it"`
 	FromNowOn bool     `json:"from_now_on,omitempty" jsonschema:"change: true makes what this renewal came to (in the subscription's currency) the subscription's amount, for the renewals after; false or left out: only this renewal changes. Ask the user which they mean"`
@@ -270,7 +270,7 @@ func (s *Server) mcpChangeRenewal(ctx context.Context, l *store.Ledger, in mcpRe
 	if i < 0 {
 		return nil, nil, errNoRenewal
 	}
-	ri := store.RenewalInput{Note: in.Note, FromNowOn: in.FromNowOn}
+	ri := store.RenewalInput{Note: in.Note, FromNowOn: in.FromNowOn, InLedger: in.InLedger, Type: in.Type, Card: in.Card}
 	date := strings.TrimSpace(in.Date)
 	if date != "" {
 		ri.Date = &date
@@ -821,7 +821,7 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 			"Confirming adds an entry with the subscription's name, type and card, unless it was paid from a balance (in_ledger false, the subscription's setting by default), " +
 			"and the amount paid becomes the subscription's. Either way it then renews next on next_date, or its following date. " +
 			"A renewal can be confirmed before it's due, paid early: it still renews next a cycle after the day it was due, not the day it was paid (due Nov 20, paid Nov 18: next Dec 20). Undo deletes the entry the latest renewal added and puts the subscription back as it was. " +
-			"Change puts right a renewal confirmed before (renewal_id, from list_renewals): when it was paid (date), what it came to (amount) and its note (note, such as why); the entry it added changes with it. " +
+			"Change puts right a renewal confirmed before (renewal_id, from list_renewals): when it was paid (date), what it came to (amount), how it was paid (in_ledger, card, type) and its note (note, such as why); the entry it added changes with it. " +
 			"Ask the user whether the renewals after should cost the same: from_now_on true makes what it came to the subscription's amount too; else only this renewal changes and the subscription's amount stays. " +
 			"(An entry a renewal added, changed with update_entry, takes its renewal along too.)",
 		Annotations: &mcp.ToolAnnotations{Title: "Renew a subscription", DestructiveHint: &yes, OpenWorldHint: &no},

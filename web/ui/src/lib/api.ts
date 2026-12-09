@@ -352,6 +352,11 @@ export interface RenewalInput {
   note?: string
   /** What it came to becomes its subscription's amount, for the renewals after; else only it changes. */
   from_now_on?: boolean
+  /** How it was paid: with a card, an entry in the ledger (added when it had none); from a balance, none (its entry deleted). */
+  in_ledger?: boolean
+  /** Its entry's type and card. */
+  type?: string
+  card?: string
 }
 
 /** A renewal in a month: paid or skipped, or still to come (due, or upcoming). Amount is the ledger's; for one to come in another currency, at today's rate. */

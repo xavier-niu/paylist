@@ -463,7 +463,7 @@ func (s *Server) handleExportRenewals(w http.ResponseWriter, r *http.Request) {
 	// The oldest first, as the page lists a month.
 	for i := len(rs) - 1; i >= 0; i-- {
 		rn := rs[i]
-		amount, orig, status := "", "", "in the ledger"
+		amount, orig, status := "", "", "paid"
 		if rn.Amount != nil {
 			amount = strconv.FormatFloat(*rn.Amount, 'f', 2, 64)
 		}
@@ -474,7 +474,7 @@ func (s *Server) handleExportRenewals(w http.ResponseWriter, r *http.Request) {
 		case rn.Skipped:
 			status = "skipped"
 		case rn.EntryID == nil:
-			status = "not in the ledger"
+			status = "paid with balance"
 		}
 		_ = cw.Write([]string{csvSafe(rn.Name), csvSafe(rn.Type), amount, rn.Date, rn.DueDate, csvSafe(rn.Card), status, orig, rn.OrigCurrency, csvSafe(rn.Note)})
 	}

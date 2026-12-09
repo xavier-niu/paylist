@@ -269,6 +269,18 @@ func TestMCPSubscriptions(t *testing.T) {
 	if rt, _ = callTool[renewalTable](t, s, "list_renewals", map[string]any{"subscription": sp}); rt.Renewals[0].Note != "Price went down" {
 		t.Errorf("its note in list_renewals: %+v", rt.Renewals[0])
 	}
+	// Paid with a card after all: an entry for it, on the card given; then from its balance again, the entry gone.
+	r, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": sp, "action": "change", "renewal_id": list.Renewals[0].ID, "in_ledger": true, "card": "Amex"})
+	if msg != "" || r.Renewal.EntryID == nil {
+		t.Fatalf("change to a card: %s %+v", msg, r.Renewal)
+	}
+	if rt, _ = callTool[renewalTable](t, s, "list_renewals", map[string]any{"subscription": sp}); rt.Renewals[0].Card != "Amex" {
+		t.Errorf("its card in list_renewals: %+v", rt.Renewals[0])
+	}
+	r, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": sp, "action": "change", "renewal_id": list.Renewals[0].ID, "in_ledger": false})
+	if msg != "" || r.Renewal.EntryID != nil {
+		t.Fatalf("change to a balance: %s %+v", msg, r.Renewal)
+	}
 	if sb, _ := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "update", "id": sp, "amount": was}); sb.Subscription.Amount != was {
 		t.Errorf("its price put back: %+v", sb.Subscription)
 	}

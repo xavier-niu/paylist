@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react"
-import { ArrowUpDownIcon, BanIcon, StickyNoteIcon, CalendarClockIcon, CircleAlertIcon, DownloadIcon, EllipsisIcon, ListFilterIcon, NotebookTextIcon, PencilIcon, PlusIcon, RepeatIcon, Undo2Icon, WalletIcon } from "lucide-react"
+import { ArrowUpDownIcon, BanIcon, StickyNoteIcon, CalendarClockIcon, CircleAlertIcon, DownloadIcon, EllipsisIcon, ListFilterIcon, CircleCheckIcon, PencilIcon, PlusIcon, RepeatIcon, Undo2Icon, WalletIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { FilterLine, isActive, passes, SortLine, ToolbarSearch, ToolbarToggle, type Filter } from "@/components/ledger-filters"
@@ -36,8 +36,8 @@ function status(r: Row): { icon: ComponentType<{ className?: string }>; text: st
   if (r.pending === "due") return { icon: CircleAlertIcon, text: t("To confirm") }
   if (r.pending === "upcoming") return { icon: CalendarClockIcon, text: t("Planned") }
   if (r.skipped) return { icon: BanIcon, text: t("Skipped") }
-  if (r.entry_id) return { icon: NotebookTextIcon, text: t("In the ledger") }
-  return { icon: WalletIcon, text: t("Not in the ledger") }
+  if (r.entry_id) return { icon: CircleCheckIcon, text: t("Paid") }
+  return { icon: WalletIcon, text: t("Paid with balance") }
 }
 
 /** The day a renewal counts on: when it was paid, or due, for one skipped. */
