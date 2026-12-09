@@ -54,52 +54,6 @@ function Hint({ children, id, tone, spaced }: { children: ReactNode; id?: string
   )
 }
 
-/**
- * How a subscription is paid: with a card, its renewals each an entry in the
- * ledger; or from a balance (an app store's, a wallet's) whose top-up is in
- * the ledger already, so they add none.
- */
-function PaidWith({ card, onChange }: { card: boolean; onChange: (card: boolean) => void }) {
-  // Two equal halves, and the pill slides across to the one picked.
-  return (
-    <span role="radiogroup" aria-label={t("Paid with")} className="relative ml-1 grid w-fit grid-cols-2 rounded-[9px] bg-wash p-0.5">
-      <span
-        aria-hidden
-        className={cn(
-          "absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-[7px] bg-sheet shadow-[0_1px_2px_rgb(0_0_0/.14)]",
-          "transition-transform duration-250 ease-[cubic-bezier(.32,.72,0,1)] motion-reduce:transition-none",
-          !card && "translate-x-full",
-        )}
-      />
-      {[true, false].map((v) => (
-        <button
-          key={String(v)}
-          type="button"
-          role="radio"
-          aria-checked={card === v}
-          onClick={() => onChange(v)}
-          className={cn("relative h-[30px] rounded-[7px] px-3.5 text-[13.5px] transition-colors duration-200", card === v ? "font-medium text-ink" : "text-ink-2 hover:text-ink")}
-        >
-          {v ? t("Card") : t("Balance")}
-        </button>
-      ))}
-    </span>
-  )
-}
-
-/**
- * What Paid with shows under it (the entry's card, or a note): keyed by the
- * choice, so switching shows the other fresh, fading in once switched (not
- * as the form opens).
- */
-function PaidWithSwap({ card, switched, children }: { card: boolean; switched: boolean; children: ReactNode }) {
-  return (
-    <div key={String(card)} className={cn("grid gap-0.5", switched && "swap-in")}>
-      {children}
-    </div>
-  )
-}
-
 /** The rate from a currency to the ledger's on a day, while open; null while it's on its way. */
 function useRate(open: boolean, from: string, to: string, date: string) {
   const [rate, setRate] = useState<{ key: string; rate?: FxRate; error?: string } | null>(null)
@@ -286,8 +240,6 @@ export function SubscriptionDialog({
   const [type, setType] = useState("")
   const [card, setCard] = useState("")
   const [inLedger, setInLedger] = useState(true)
-  // Paid with was switched since the form opened: what it shows under it fades in.
-  const [switched, setSwitched] = useState(false)
   const [note, setNote] = useState("")
   const [busy, setBusy] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -307,7 +259,6 @@ export function SubscriptionDialog({
     setType(sub?.type ?? "")
     setCard(sub?.card ?? "")
     setInLedger(sub?.in_ledger ?? true)
-    setSwitched(false)
     setNote(sub?.note ?? "")
     setRenewals(null)
     if (sub) {
@@ -468,25 +419,22 @@ export function SubscriptionDialog({
           <Line icon={<ChevronDownCircleIcon />} label={t("Type")}>
             <OptionSelect kind="type" label={t("Type")} placeholder={t("Empty")} value={type} options={options.types} onChange={setType} className={box} />
           </Line>
+          {/* As the renewals': a card (each renewal an entry on it), or the balance at the end of the list (no entry). */}
           <Line icon={<CreditCardIcon />} label={t("Paid with")}>
-            <PaidWith
-              card={inLedger}
+            <OptionSelect
+              kind="card"
+              label={t("Paid with")}
+              placeholder={t("Empty")}
+              value={inLedger ? card : ""}
+              options={options.cards}
               onChange={(v) => {
-                setInLedger(v)
-                setSwitched(true)
+                setCard(v)
+                setInLedger(true)
               }}
+              extra={{ label: t("Balance"), picked: !inLedger, onPick: () => setInLedger(false) }}
+              className={box}
             />
           </Line>
-          <PaidWithSwap card={inLedger} switched={switched}>
-            {inLedger ? (
-              // Each renewal is an entry, with this card; from a balance, there's no entry to put one on.
-              <Line icon={<ChevronDownCircleIcon />} label={t("Card")}>
-                <OptionSelect kind="card" label={t("Card")} placeholder={t("Empty")} value={card} options={options.cards} onChange={setCard} className={box} />
-              </Line>
-            ) : (
-              <Hint spaced>{t("Renewals add no entry: the balance's top-up is in the ledger already.")}</Hint>
-            )}
-          </PaidWithSwap>
           <Line icon={<StickyNoteIcon />} label={t("Note")} htmlFor="sub-note">
             <span className={cn("flex items-center px-2", box)}>
               <input id="sub-note" value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("Optional")} maxLength={500} className="h-[34px] w-full min-w-0 bg-transparent text-[14px] outline-none placeholder:text-muted-foreground" />
@@ -514,7 +462,7 @@ export function SubscriptionDialog({
                   <li key={r.id} className="flex h-9 items-center gap-3 rounded-[8px] px-2 text-[13.5px] hover:bg-wash">
                     <span className="w-28 shrink-0 text-ink-2 tabular-nums">{dateLabel(r.skipped ? r.due_date : r.date!)}</span>
                     <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-2">
-                      {r.skipped ? t("Skipped") : r.entry_id ? t("Paid") : t("Paid with balance")}
+                      {r.skipped ? t("Skipped") : r.entry_id ? t("Paid") : t("Paid · Balance")}
                     </span>
                     {!r.skipped && r.amount != null && (
                       <span className="flex items-baseline gap-2 tabular-nums">
@@ -592,7 +540,6 @@ export function RenewDialog({
   const [date, setDate] = useState("")
   const [amount, setAmount] = useState("")
   const [inLedger, setInLedger] = useState(true)
-  const [switched, setSwitched] = useState(false)
   const [type, setType] = useState("")
   const [card, setCard] = useState("")
   const [next, setNext] = useState("")
@@ -608,7 +555,6 @@ export function RenewDialog({
     setDate(sub.next_date > today() ? today() : sub.next_date)
     setAmount(sub.amount.toFixed(2))
     setInLedger(sub.in_ledger)
-    setSwitched(false)
     setType(sub.type)
     setCard(sub.card)
     setNext(sub.following ?? "")
@@ -739,30 +685,27 @@ export function RenewDialog({
             </Line>
           )}
           {sub && Number.isFinite(typed) && Math.round(typed * 100) !== Math.round(sub.amount * 100) && <Hint>{t("It costs this from now on.")}</Hint>}
+          {/* As Change renewal's: a card (an entry in the ledger, with its type), or the balance at the end of the list (none). */}
           <Line icon={<CreditCardIcon />} label={t("Paid with")}>
-            <PaidWith
-              card={inLedger}
+            <OptionSelect
+              kind="card"
+              label={t("Paid with")}
+              placeholder={t("Empty")}
+              value={inLedger ? card : ""}
+              options={options.cards}
               onChange={(v) => {
-                setInLedger(v)
-                setSwitched(true)
+                setCard(v)
+                setInLedger(true)
               }}
+              extra={{ label: t("Balance"), picked: !inLedger, onPick: () => setInLedger(false) }}
+              className={box}
             />
           </Line>
-          <PaidWithSwap card={inLedger} switched={switched}>
-            {inLedger ? (
-              // The entry it adds: its card and type.
-              <>
-                <Line icon={<ChevronDownCircleIcon />} label={t("Card")}>
-                  <OptionSelect kind="card" label={t("Card")} placeholder={t("Empty")} value={card} options={options.cards} onChange={setCard} className={box} />
-                </Line>
-                <Line icon={<ChevronDownCircleIcon />} label={t("Type")}>
-                  <OptionSelect kind="type" label={t("Type")} placeholder={t("Empty")} value={type} options={options.types} onChange={setType} className={box} />
-                </Line>
-              </>
-            ) : (
-              <Hint spaced>{t("Only the renewal is recorded, not an entry: the balance's top-up is in the ledger already.")}</Hint>
-            )}
-          </PaidWithSwap>
+          {inLedger && (
+            <Line icon={<ChevronDownCircleIcon />} label={t("Type")}>
+              <OptionSelect kind="type" label={t("Type")} placeholder={t("Empty")} value={type} options={options.types} onChange={setType} className={box} />
+            </Line>
+          )}
           <div className={row}>
             <span />
             <Segments
@@ -823,7 +766,6 @@ export function RenewalEditDialog({ renewal, sub, onClose, onSaved }: { renewal:
   const [note, setNote] = useState("")
   // How it was paid: with a card (an entry in the ledger, its card and type), or from a balance (none).
   const [inLedger, setInLedger] = useState(true)
-  const [switched, setSwitched] = useState(false)
   const [card, setCard] = useState("")
   const [type, setType] = useState("")
   const [ahead, setAhead] = useState<"this" | "ahead">("this")
@@ -836,7 +778,6 @@ export function RenewalEditDialog({ renewal, sub, onClose, onSaved }: { renewal:
     setNote(renewal.note ?? "")
     setAhead("this")
     setInLedger(!!renewal.entry_id)
-    setSwitched(false)
     setCard(renewal.entry_id ? renewal.card : (sub?.card ?? ""))
     setType(renewal.type)
     // One paid from a balance offers its subscription's card, should it go on one.
@@ -925,29 +866,27 @@ export function RenewalEditDialog({ renewal, sub, onClose, onSaved }: { renewal:
                 </Hint>
               </>
             )}
+            {/* How it was paid: a card, its entry in the ledger; or the balance, at the end of the list, which the ledger doesn't show. */}
             <Line icon={<CreditCardIcon />} label={t("Paid with")}>
-              <PaidWith
-                card={inLedger}
+              <OptionSelect
+                kind="card"
+                label={t("Paid with")}
+                placeholder={t("Empty")}
+                value={inLedger ? card : ""}
+                options={options.cards}
                 onChange={(v) => {
-                  setInLedger(v)
-                  setSwitched(true)
+                  setCard(v)
+                  setInLedger(true)
                 }}
+                extra={{ label: t("Balance"), picked: !inLedger, onPick: () => setInLedger(false) }}
+                className={box}
               />
             </Line>
-            <PaidWithSwap card={inLedger} switched={switched}>
-              {inLedger ? (
-                <>
-                  <Line icon={<ChevronDownCircleIcon />} label={t("Card")}>
-                    <OptionSelect kind="card" label={t("Card")} placeholder={t("Empty")} value={card} options={options.cards} onChange={setCard} className={box} />
-                  </Line>
-                  <Line icon={<ChevronDownCircleIcon />} label={t("Type")}>
-                    <OptionSelect kind="type" label={t("Type")} placeholder={t("Empty")} value={type} options={options.types} onChange={setType} className={box} />
-                  </Line>
-                </>
-              ) : (
-                r?.entry_id && <Hint spaced>{t("Its entry is deleted from the ledger.")}</Hint>
-              )}
-            </PaidWithSwap>
+            {inLedger && (
+              <Line icon={<ChevronDownCircleIcon />} label={t("Type")}>
+                <OptionSelect kind="type" label={t("Type")} placeholder={t("Empty")} value={type} options={options.types} onChange={setType} className={box} />
+              </Line>
+            )}
             <Line icon={<StickyNoteIcon />} label={t("Note")} htmlFor="renewal-note">
               <span className={cn("flex items-center px-2", box)}>
                 <input id="renewal-note" name="note" autoComplete="off" value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("Optional")} maxLength={500} className="h-[34px] w-full min-w-0 bg-transparent text-[14px] outline-none placeholder:text-muted-foreground" />

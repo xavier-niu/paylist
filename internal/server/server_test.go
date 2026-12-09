@@ -744,7 +744,7 @@ func TestSubscriptionsAPI(t *testing.T) {
 	resp := e.do(t, c, "GET", "/api/renewals.csv?month=2026-11", nil)
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if !strings.Contains(string(body), "Subscription,Type,Amount,Paid on,Due,Card,Status") || !strings.Contains(string(body), "Gym,,170.00,2026-11-30,2026-11-30,,paid,,,Promo") {
+	if !strings.Contains(string(body), "Subscription,Type,Amount,Paid on,Due,Paid with,Status") || !strings.Contains(string(body), "Gym,,170.00,2026-11-30,2026-11-30,,paid,,,Promo") {
 		t.Errorf("renewals csv: %s", body)
 	}
 	if code := status(t, e.do(t, c, "GET", "/api/renewals.csv?month=November", nil)); code != 400 {

@@ -84,11 +84,11 @@ export function SubscriptionsOverview() {
             <span className="grid min-w-0 flex-1">
               <span className="flex min-w-0 items-center gap-2">
                 <span className="truncate font-medium">{s.name}</span>
-                {!s.in_ledger && <span className="shrink-0 rounded-[5px] bg-wash px-1.5 text-[11.5px] text-ink-2" title={t("Paid from a balance: renewals add no entry.")}>{t("Balance")}</span>}
               </span>
               <span className="truncate text-[12.5px] text-ink-2">
                 {cycleLabel(s)}
-                {s.card && s.in_ledger && <> · {s.card}</>}
+                {/* What it's paid with: its card, or the balance, which the ledger doesn't show. */}
+                {!s.in_ledger ? <> · {t("Balance")}</> : s.card && <> · {s.card}</>}
                 {s.started_on && <> · {sinceLabel(s)}</>}
               </span>
             </span>

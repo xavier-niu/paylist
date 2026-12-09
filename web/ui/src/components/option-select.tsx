@@ -65,7 +65,10 @@ export function OptionSelect({
   label,
   placeholder = "",
   openOnFocus = true,
+  extra,
 }: {
+  /** One more choice after the options, apart from them (such as Balance, beside the cards): picked, it shows in the field in their place. */
+  extra?: { label: string; picked: boolean; onPick: () => void }
   /** Open the list when the field is reached with Tab, and Tab on to the next field from it. */
   openOnFocus?: boolean
   placeholder?: string
@@ -104,8 +107,9 @@ export function OptionSelect({
     return q ? [...hit.filter((o) => !idle(o)), ...hit.filter(idle).map((o) => ({ ...o, idle: true }))] : hit.filter((o) => !idle(o))
   }, [options, q, value])
   const canCreate = q !== "" && !options.some((o) => o.name.toLowerCase() === q)
-  const rows: ({ t: "opt"; o: Option & { idle?: boolean } } | { t: "create" } | { t: "none" })[] = [
+  const rows: ({ t: "opt"; o: Option & { idle?: boolean } } | { t: "extra" } | { t: "create" } | { t: "none" })[] = [
     ...found.map((o) => ({ t: "opt" as const, o })),
+    ...(extra && (!q || matches(extra.label, q)) ? [{ t: "extra" as const }] : []),
     ...(canCreate ? [{ t: "create" as const }] : []),
     ...(value && !q ? [{ t: "none" as const }] : []),
   ]
@@ -129,7 +133,10 @@ export function OptionSelect({
     const r = rows[i]
     if (!r) return
     if (r.t === "opt") pick(r.o.name)
-    else if (r.t === "create") create(query.trim())
+    else if (r.t === "extra") {
+      close()
+      if (!extra?.picked) extra?.onPick()
+    } else if (r.t === "create") create(query.trim())
     else pick("")
   }
   const onKey = (e: KeyboardEvent) => {
@@ -176,7 +183,7 @@ export function OptionSelect({
             ref={triggerRef}
             type="button"
             className={cn("cell", className)}
-            aria-label={`${label}: ${value || t("none")}`}
+            aria-label={`${label}: ${extra?.picked ? extra.label : value || t("none")}`}
             onFocus={(e) => {
               // Reached by keyboard (not a click, not the focus coming back from the list): open.
               if (openOnFocus && !open && !justClosed.current && !focusingQuietly() && e.currentTarget.matches(":focus-visible")) {
@@ -186,7 +193,7 @@ export function OptionSelect({
             }}
             onBlur={() => (justClosed.current = false)}
           >
-            {value ? <Tag name={value} color={current?.color ?? "gray"} className="!shadow-none !bg-transparent !px-0" /> : <span className="text-muted-foreground/70">{placeholder}</span>}
+            {extra?.picked ? <span>{extra.label}</span> : value ? <Tag name={value} color={current?.color ?? "gray"} className="!shadow-none !bg-transparent !px-0" /> : <span className="text-muted-foreground/70">{placeholder}</span>}
           </button>
         </PopoverTrigger>
         <PopoverContent
@@ -222,13 +229,24 @@ export function OptionSelect({
                 aria-selected={i === active}
                 onMouseEnter={() => setActive(i)}
                 onClick={() => choose(i)}
-                className={cn("mx-1 flex h-9 w-[calc(100%-8px)] items-center gap-2 rounded-[8px] px-2.5 text-left text-[14px]", i === active && "bg-wash")}
+                className={cn(
+                  "mx-1 flex h-9 w-[calc(100%-8px)] items-center gap-2 rounded-[8px] px-2.5 text-left text-[14px]",
+                  i === active && "bg-wash",
+                  // Set apart from the options above it.
+                  r.t === "extra" && i > 0 && "relative mt-2 before:absolute before:inset-x-1.5 before:-top-1 before:h-px before:bg-rule",
+                )}
               >
                 {r.t === "opt" && (
                   <>
                     <span className="flex min-w-0 flex-1 items-center gap-2" data-color={r.o.color}><span className="dot" /><span className="truncate">{r.o.name}</span></span>
                     {r.o.idle && r.o.last_used && <span className="shrink-0 text-[12px] text-muted-foreground">{t("last used {when}", { when: dateLabel(r.o.last_used, { month: "short", year: "numeric" }) })}</span>}
                     {r.o.name.toLowerCase() === value.toLowerCase() && <CheckIcon className="size-4 text-ink" />}
+                  </>
+                )}
+                {r.t === "extra" && extra && (
+                  <>
+                    <span className="min-w-0 flex-1 truncate">{extra.label}</span>
+                    {extra.picked && <CheckIcon className="size-4 text-ink" />}
                   </>
                 )}
                 {r.t === "create" && (

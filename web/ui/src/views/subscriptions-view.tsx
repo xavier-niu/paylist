@@ -31,17 +31,19 @@ import { AmountCell, DateCell, HeaderFigure } from "@/views/ledger-view"
  */
 type Row = LedgerRenewal & { pending?: "due" | "upcoming" }
 
-/** What became of a renewal: into the ledger, paid without an entry, or skipped; or what's still to happen. */
+/** What became of a renewal: paid or skipped; or what's still to happen. */
 function status(r: Row): { icon: ComponentType<{ className?: string }>; text: string } {
   if (r.pending === "due") return { icon: CircleAlertIcon, text: t("To confirm") }
   if (r.pending === "upcoming") return { icon: CalendarClockIcon, text: t("Planned") }
   if (r.skipped) return { icon: BanIcon, text: t("Skipped") }
-  if (r.entry_id) return { icon: CircleCheckIcon, text: t("Paid") }
-  return { icon: WalletIcon, text: t("Paid with balance") }
+  // Paid: with a card, into the ledger, or from a balance (its payment method, which the ledger doesn't show).
+  return { icon: CircleCheckIcon, text: t("Paid") }
 }
 
 /** The day a renewal counts on: when it was paid, or due, for one skipped. */
 const dayOf = (r: Row) => r.date || r.due_date
+/** Paid from a balance: confirmed, not skipped, and no entry in the ledger. */
+const byBalance = (r: Row) => !r.pending && !r.skipped && !r.entry_id
 
 /** month: the month shown (YYYY-MM). openId: a subscription to open as the page loads (#/subscriptions/{id}, from an entry's history). due: how many wait to be confirmed. */
 export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month: string; setMonth: (m: string) => void; openId?: number; due?: number }) {
@@ -385,7 +387,7 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
                     {t("Amount")} <span className="text-muted-foreground">{currencySymbol(currency)}</span>
                   </th>
                   <th>{t("Paid on")}</th>
-                  <th>{t("Card")}</th>
+                  <th>{t("Paid with")}</th>
                   <th>{t("Status")}</th>
                 </tr>
               </thead>
@@ -426,7 +428,16 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
                           </span>
                         )}
                       </td>
-                      <td className="px-3">{r.card && <Tag name={r.card} color={optionColor(options, "card", r.card)} className="!bg-transparent !px-0 !shadow-none" />}</td>
+                      <td className="px-3">
+                        {byBalance(r) ? (
+                          <span className="flex items-center gap-1.5 text-ink-2" title={t("Not shown in the ledger.")}>
+                            <WalletIcon aria-hidden="true" className="size-3.5 shrink-0 opacity-70" />
+                            {t("Balance")}
+                          </span>
+                        ) : (
+                          r.card && <Tag name={r.card} color={optionColor(options, "card", r.card)} className="!bg-transparent !px-0 !shadow-none" />
+                        )}
+                      </td>
                       <td className="pl-3">{statusCell(r)}</td>
                     </tr>
                   )
@@ -484,7 +495,7 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
                       </span>
                       <span className="mt-0.5 block truncate text-[12.5px] text-ink-2">
                         {status(r).text}
-                        {r.card && <> · {r.card}</>}
+                        {byBalance(r) ? <> · {t("Balance")}</> : r.card && <> · {r.card}</>}
                         {r.note && <> · {r.note}</>}
                       </span>
                     </span>

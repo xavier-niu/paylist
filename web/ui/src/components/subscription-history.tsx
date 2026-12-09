@@ -22,7 +22,7 @@ const FIELDS: Record<string, () => string> = {
   unit: () => t("Unit"),
   next_date: () => t("Renews next"),
   started_on: () => t("Started on"),
-  in_ledger: () => t("Into the ledger"),
+  in_ledger: () => t("Paid with"),
   note: () => t("Note"),
   ended_on: () => t("Cancelled on"),
 }
@@ -32,6 +32,8 @@ const DATES = new Set(["next_date", "started_on", "ended_on", "date", "due_date"
 function value(field: string, v: unknown, cur: string): string {
   if (v === null || v === undefined || v === "") return "—"
   if (field === "amount" && typeof v === "number") return money(v, cur)
+  // Into the ledger, or not: paid with a card, or the balance.
+  if (field === "in_ledger") return v ? t("Card") : t("Balance")
   if (typeof v === "boolean") return v ? t("Yes") : t("No")
   if (DATES.has(field) && typeof v === "string") return dateLabel(v)
   return String(v)
