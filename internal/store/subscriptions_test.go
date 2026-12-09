@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -459,15 +460,52 @@ func TestRestoreRenewalEntry(t *testing.T) {
 	if _, err := st.UpdateEntry(ctx, L, id, EntryInput{Card: ptr("Visa")}); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := st.Refund(ctx, L, RefundInput{ID: id}, today); err != nil || res.Refunded == nil {
+	// Part paid back: the renewal comes down with its entry, to 149, noting the 50 refunded.
+	if res, err := st.Refund(ctx, L, RefundInput{ID: id, Amount: ptr(50.0)}, today); err != nil || res.Reduced == nil {
 		t.Fatal(err, res)
+	}
+	if lr, _ := st.LedgerRenewals(ctx, L, RenewalFilter{SubscriptionID: sb.ID}); len(lr) != 1 || *lr[0].Amount != 149 || lr[0].Refunded == nil || *lr[0].Refunded != 50 {
+		t.Errorf("refunded in part: %+v", lr)
+	}
+	// Changed since (its note, its date): the refund stays as it is.
+	if lr, err := st.UpdateRenewal(ctx, L, sb.ID, rn.ID, RenewalInput{Amount: ptr(149.0), Date: ptr("2026-03-02"), Note: ptr("Part back")}); err != nil || *lr.Amount != 149 || lr.Refunded == nil || *lr.Refunded != 50 {
+		t.Errorf("a refunded renewal, changed: %v %+v", err, lr)
+	}
+	if e, _ := st.GetEntry(ctx, L, id); e.Amount != 149 || e.Date != "2026-03-02" {
+		t.Errorf("its entry: %+v", e)
+	}
+	// The refund taken back (its amount put back): nothing refunded any more.
+	if _, err := st.UpdateEntry(ctx, L, id, EntryInput{Amount: ptr(199.0), Date: ptr("2026-03-01")}); err != nil {
+		t.Fatal(err)
+	}
+	if lr, _ := st.LedgerRenewals(ctx, L, RenewalFilter{SubscriptionID: sb.ID}); *lr[0].Amount != 199 || lr[0].Refunded != nil {
+		t.Errorf("the refund taken back: %+v", lr[0])
+	}
+	// All of its latest renewal back: the subscription is cancelled with it, today.
+	res, err := st.Refund(ctx, L, RefundInput{ID: id}, today)
+	if err != nil || res.Refunded == nil || res.Cancelled == nil || res.Cancelled.ID != sb.ID || res.Cancelled.EndedOn != today.Format(dateLayout) {
+		t.Fatal(err, res, res.Cancelled)
 	}
 	if _, err := st.GetEntry(ctx, L, id); err == nil {
 		t.Fatal("refunded in full, still there")
 	}
+	// Not charged after all: its renewal gone with it, the subscription not due again.
+	if rs, _ := st.Renewals(ctx, L, sb.ID); len(rs) != 0 {
+		t.Errorf("its renewal, refunded: %+v", rs)
+	}
+	if got, _ := st.GetSubscription(ctx, L, sb.ID, today); got.Due || got.NextDate != "2026-04-01" {
+		t.Errorf("the subscription, refunded: %+v", got)
+	}
 	back, err := st.RestoreEntries(ctx, L, []int64{id})
 	if err != nil || len(back) != 1 {
 		t.Fatal(err, back)
+	}
+	// Back, and its renewal with it, paid; the subscription running again.
+	if got, _ := st.GetSubscription(ctx, L, sb.ID, today); got.EndedOn != "" || got.NextDate != "2026-04-01" {
+		t.Errorf("the subscription, its refund taken back: %+v", got)
+	}
+	if rs, _ := st.Renewals(ctx, L, sb.ID); len(rs) != 1 || rs[0].ID != rn.ID || rs[0].Skipped || rs[0].Amount == nil || *rs[0].Amount != 199 || rs[0].Date != "2026-03-01" {
+		t.Errorf("its renewal, brought back: %+v", rs)
 	}
 	e := back[0]
 	if e.ID != id || e.Card != "Visa" || e.Amount != 199 || e.Subscription == nil || e.Subscription.RenewalID != rn.ID || !e.Subscription.Latest {
@@ -478,11 +516,11 @@ func TestRestoreRenewalEntry(t *testing.T) {
 	for _, ev := range h {
 		acts = append(acts, ev.Action)
 	}
-	if strings.Join(acts, " ") != "created changed refunded_in_full restored" {
+	if strings.Join(acts, " ") != "created changed refunded changed changed refunded_in_full restored" {
 		t.Errorf("its history: %v", acts)
 	}
 	sh, _ := st.SubscriptionHistory(ctx, L, sb.ID)
-	if n := len(sh); n < 2 || sh[n-2].Action != "entry_deleted" || sh[n-2].Changes["refunded"] == nil || sh[n-1].Action != "entry_restored" {
+	if n := len(sh); n < 4 || sh[n-4].Action != "entry_deleted" || sh[n-4].Changes["refunded"] == nil || sh[n-3].Action != "cancelled" || sh[n-2].Action != "entry_restored" || sh[n-1].Action != "resumed" {
 		t.Errorf("the subscription's history: %+v", sh)
 	}
 	// Once only.
@@ -677,5 +715,93 @@ func TestUpdateRenewal(t *testing.T) {
 	}
 	if rs, _ := st.LedgerRenewals(ctx, other.ID, RenewalFilter{}); len(rs) != 0 {
 		t.Errorf("another ledger's list: %+v", rs)
+	}
+}
+
+func TestRenewalExtra(t *testing.T) {
+	st, u := newStore(t)
+	L := personal(t, st, u)
+	ctx := WithActor(context.Background(), u.ID, "")
+	today := day(t, "2026-12-20")
+	sb, _ := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("Phone plan"), Amount: ptr(58.0), NextDate: ptr("2026-12-01"), Card: ptr("Visa"), Type: ptr("Utilities")}, today)
+	rn, _, err := st.Renew(ctx, L, sb.ID, RenewInput{}, today)
+	if err != nil || rn.EntryID == nil {
+		t.Fatal(err, rn)
+	}
+	// Paid as the renewal was: onto it, and its entry; the plan's own amount stays.
+	got, err := st.AddRenewalExtra(ctx, L, sb.ID, rn.ID, ExtraInput{Amount: 12, Note: ptr("Extra calls")}, today)
+	if err != nil || got.ID != rn.ID || *got.Amount != 70 || got.Note != "Extra calls" || got.ExtraOf != nil {
+		t.Fatalf("onto the renewal: %v %+v", err, got)
+	}
+	if e, _ := st.GetEntry(ctx, L, *rn.EntryID); e.Amount != 70 || e.Date != "2026-12-01" {
+		t.Errorf("its entry: %+v", e)
+	}
+	if s2, _ := st.GetSubscription(ctx, L, sb.ID, today); s2.Amount != 58 || s2.NextDate != "2027-01-01" || s2.Renewals != 1 || s2.Paid != 70 {
+		t.Errorf("the subscription: %+v", s2)
+	}
+	// Paid another way: an extra of its own, with its entry, on its day; no renewal.
+	own, err := st.AddRenewalExtra(ctx, L, sb.ID, rn.ID, ExtraInput{Amount: 5, Card: ptr("Amex"), Note: ptr("Roaming")}, today)
+	if err != nil || own.ID == rn.ID || own.ExtraOf == nil || *own.ExtraOf != rn.ID || *own.Amount != 5 || own.EntryID == nil || own.Date != "2026-12-20" || own.Card != "Amex" || own.Type != "Utilities" || own.DueDate != "2026-12-01" {
+		t.Fatalf("of its own: %v %+v", err, own)
+	}
+	if e, _ := st.GetEntry(ctx, L, *own.EntryID); e.Name != "Phone plan" || e.Amount != 5 || e.Card != "Amex" || e.Subscription == nil || e.Subscription.Latest {
+		t.Errorf("its entry: %+v %+v", e, e.Subscription)
+	}
+	s2, _ := st.GetSubscription(ctx, L, sb.ID, today)
+	if s2.Amount != 58 || s2.NextDate != "2027-01-01" || s2.Renewals != 1 || s2.Paid != 75 || s2.LastPaid != "2026-12-01" {
+		t.Errorf("the subscription, with an extra of its own: %+v", s2)
+	}
+	if ms, _ := st.RenewalMonths(ctx, L, "2026-12", 1); len(ms) != 1 || ms[0].Total != 75 || ms[0].Count != 1 {
+		t.Errorf("the month: %+v", ms)
+	}
+	// From a balance, when the renewal went on a card: an extra with no entry.
+	bal, err := st.AddRenewalExtra(ctx, L, sb.ID, rn.ID, ExtraInput{Amount: 3, InLedger: ptr(false)}, today)
+	if err != nil || bal.ExtraOf == nil || bal.EntryID != nil {
+		t.Fatalf("from a balance: %v %+v", err, bal)
+	}
+	// Not of an extra, nor of nothing.
+	if _, err := st.AddRenewalExtra(ctx, L, sb.ID, own.ID, ExtraInput{Amount: 1}, today); !errors.Is(err, ErrExtraOfExtra) {
+		t.Errorf("an extra of an extra: %v", err)
+	}
+	if _, err := st.AddRenewalExtra(ctx, L, sb.ID, rn.ID, ExtraInput{Amount: 0}, today); err == nil {
+		t.Error("an extra of nothing")
+	}
+	// Removed by itself, its entry with it; the renewal as it was.
+	if _, _, err := st.UndoRenewal(ctx, L, sb.ID, bal.ID, today); err != nil {
+		t.Fatal(err)
+	}
+	if rs, _ := st.Renewals(ctx, L, sb.ID); len(rs) != 2 {
+		t.Errorf("after removing one: %+v", rs)
+	}
+	// Its entry refunded in full: the extra goes with it, the renewal stays.
+	if _, err := st.Refund(ctx, L, RefundInput{ID: *own.EntryID}, today); err != nil {
+		t.Fatal(err)
+	}
+	if rs, _ := st.Renewals(ctx, L, sb.ID); len(rs) != 1 || rs[0].ID != rn.ID {
+		t.Errorf("after refunding the extra: %+v", rs)
+	}
+	if _, err := st.RestoreEntries(ctx, L, []int64{*own.EntryID}); err != nil {
+		t.Fatal(err)
+	}
+	if rs, _ := st.Renewals(ctx, L, sb.ID); len(rs) != 2 || rs[0].ExtraOf == nil {
+		t.Errorf("brought back: %+v", rs)
+	}
+	evs, _ := st.SubscriptionHistory(ctx, L, sb.ID)
+	var acts []string
+	for _, ev := range evs {
+		acts = append(acts, ev.Action)
+	}
+	if got := strings.Join(acts, " "); got != "created renewed renewal_changed extra_added extra_added extra_removed extra_removed extra_added" {
+		t.Errorf("history: %s", got)
+	}
+	// The renewal taken back: its extras go with it, and their entries.
+	if _, s3, err := st.UndoRenewal(ctx, L, sb.ID, 0, today); err != nil || s3.NextDate != "2026-12-01" || s3.Renewals != 0 {
+		t.Fatalf("taken back: %v %+v", err, s3)
+	}
+	if rs, _ := st.Renewals(ctx, L, sb.ID); len(rs) != 0 {
+		t.Errorf("extras left behind: %+v", rs)
+	}
+	if n, _ := st.CountEntries(ctx, L); n != 0 {
+		t.Errorf("entries left behind: %d", n)
 	}
 }

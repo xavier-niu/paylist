@@ -22,6 +22,8 @@ const (
 	SubscriptionRenewalChanged = "renewal_changed" // a confirmed renewal put right: when it was paid, what it came to
 	SubscriptionEntryDeleted   = "entry_deleted"   // a renewal's entry deleted (or refunded in full), the renewal kept
 	SubscriptionEntryRestored  = "entry_restored"  // that entry brought back
+	SubscriptionExtraAdded     = "extra_added"     // an extra cost of a renewal, paid another way: an entry of its own
+	SubscriptionExtraRemoved   = "extra_removed"   // that extra cost removed
 	SubscriptionCancelled      = "cancelled"
 	SubscriptionResumed        = "resumed"
 )

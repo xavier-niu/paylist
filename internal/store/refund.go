@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -41,10 +42,13 @@ type RefundInput struct {
 // RefundResult is what a refund did: deleted one purchase, added a negative
 // amount, or, when several purchases match, nothing yet (pick one by id).
 type RefundResult struct {
-	Refunded *Entry  `json:"refunded,omitempty"`
-	Reduced  *Entry  `json:"reduced,omitempty"` // part refunded: the purchase as it now is
-	Added    *Entry  `json:"added,omitempty"`
-	Matches  []Entry `json:"matches,omitempty"`
+	Refunded *Entry `json:"refunded,omitempty"`
+	// Cancelled is the subscription that ended with it: the refund in full
+	// of its latest renewal.
+	Cancelled *Subscription `json:"cancelled,omitempty"`
+	Reduced   *Entry        `json:"reduced,omitempty"` // part refunded: the purchase as it now is
+	Added     *Entry        `json:"added,omitempty"`
+	Matches   []Entry       `json:"matches,omitempty"`
 }
 
 // RefundMatches finds the purchases a refund could undo, wholly or in part:
@@ -120,13 +124,26 @@ func (s *Store) Refund(ctx context.Context, ledgerID int64, in RefundInput, toda
 			return nil, err
 		}
 		defer tx.Rollback()
-		if _, err := s.deleteEntries(ctx, tx, ledgerID, []int64{e.ID}, EntryRefundedFully); err != nil {
+		if _, err := s.deleteEntries(ctx, tx, ledgerID, []int64{e.ID}, EntryRefundedFully, true); err != nil {
 			return nil, err
+		}
+		// Its subscription's latest renewal, all of it back: the subscription is cancelled with it.
+		ended := false
+		if e.Subscription != nil && e.Subscription.Latest {
+			if ended, err = s.endWithRefund(ctx, tx, ledgerID, e, today); err != nil {
+				return nil, err
+			}
 		}
 		if err := tx.Commit(); err != nil {
 			return nil, err
 		}
-		return &RefundResult{Refunded: e}, nil
+		res := &RefundResult{Refunded: e}
+		if ended {
+			if res.Cancelled, err = s.GetSubscription(ctx, ledgerID, e.Subscription.ID, today); err != nil {
+				return nil, err
+			}
+		}
+		return res, nil
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" || in.Amount == nil || *in.Amount == 0 {
@@ -171,6 +188,46 @@ func (s *Store) Refund(ctx context.Context, ledgerID int64, in RefundInput, toda
 	return &RefundResult{Added: &added[0]}, nil
 }
 
+// endWithRefund cancels the subscription whose latest renewal was refunded
+// in full (its entry, e, just deleted with the renewal): as cancelling it by
+// hand, it ended today, or the day it was due if that has come. Noted with
+// what was kept of the renewal, so that bringing the entry back resumes it.
+// Not one cancelled already.
+func (s *Store) endWithRefund(ctx context.Context, tx *sql.Tx, ledgerID int64, e *Entry, today time.Time) (bool, error) {
+	sb, err := s.getSubscription(ctx, tx, ledgerID, e.Subscription.ID)
+	if err != nil || sb.EndedOn != "" {
+		return false, err
+	}
+	on := today.Format(dateLayout)
+	if sb.NextDate <= on {
+		on = sb.NextDate
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE subscriptions SET ended_on = ?, updated_at = ? WHERE id = ?`, on, now(), sb.ID); err != nil {
+		return false, err
+	}
+	c := change{}
+	c.add("ended_on", "", on)
+	if err := logSubscription(ctx, tx, sb.ID, SubscriptionCancelled, c); err != nil {
+		return false, err
+	}
+	var kept string
+	if err := tx.QueryRowContext(ctx, `SELECT renewal FROM deleted_entries WHERE ledger_id = ? AND id = ?`, ledgerID, e.ID).Scan(&kept); err != nil {
+		return false, err
+	}
+	if kept != "" {
+		var r deletedRenewal
+		if err := json.Unmarshal([]byte(kept), &r); err != nil {
+			return false, err
+		}
+		r.Ended = on
+		b, _ := json.Marshal(r)
+		if _, err := tx.ExecContext(ctx, `UPDATE deleted_entries SET renewal = ? WHERE ledger_id = ? AND id = ?`, string(b), ledgerID, e.ID); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
 // refundPart takes a refund off a purchase: its amount becomes left (cents).
 // What it cost in another currency goes down by what came back in that
 // currency; a refund in any other (the ledger's, say) is worked back into it
@@ -210,6 +267,11 @@ func (s *Store) refundPart(ctx context.Context, ledgerID int64, e *Entry, left i
 	c.add("amount", e.Amount, fromCents(left))
 	c.add("orig", origText(wasOrig, e.OrigCurrency), origText(orig, origCur))
 	if err := logEntry(ctx, tx, e.ID, EntryRefunded, c); err != nil {
+		return nil, err
+	}
+	// A renewal's entry: its renewal comes down with it.
+	cost, _ := toCents(e.Amount)
+	if err := refundRenewal(ctx, tx, e.ID, left, e.Date, orig, origCur, cost-left); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {

@@ -160,6 +160,10 @@ func (s *Store) UpdateRenewal(ctx context.Context, ledgerID, subscriptionID, id 
 	if was.Skipped {
 		return nil, ErrRenewalSkipped
 	}
+	if was.ExtraOf != nil {
+		// An extra cost says nothing of what the renewals after will cost.
+		in.FromNowOn = false
+	}
 	// The note: written now, and told in the same step of the history as what else changes.
 	extra := &renewalExtra{id: id, c: change{}}
 	if in.Note != nil {
@@ -308,7 +312,7 @@ func (s *Store) repayRenewal(ctx context.Context, tx *sql.Tx, ledgerID, subscrip
 		if rn.EntryID == nil {
 			return nil
 		}
-		_, err := s.deleteEntries(ctx, tx, ledgerID, []int64{*rn.EntryID}, EntryDeleted)
+		_, err := s.deleteEntries(ctx, tx, ledgerID, []int64{*rn.EntryID}, EntryDeleted, false)
 		return err
 	}
 	var name, typ, card string
@@ -388,14 +392,44 @@ func syncRenewal(ctx context.Context, tx *sql.Tx, entryID, cents int64, date str
 	return setRenewal(ctx, tx, rn, cents, date, orig, origCur)
 }
 
+// refundRenewal takes a refund of part off the renewal that added an entry
+// (if one did): it comes down to cents with its entry, noting what came back.
+func refundRenewal(ctx context.Context, tx *sql.Tx, entryID, cents int64, date string, orig sql.NullInt64, origCur string, back int64) error {
+	rn, err := scanRenewal(tx.QueryRowContext(ctx, `SELECT `+renewalCols+` FROM subscription_renewals r WHERE r.entry_id = ? AND NOT r.skipped`, entryID))
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var had int64
+	if rn.Refunded != nil {
+		had, _ = toCents(*rn.Refunded)
+	}
+	x := &renewalExtra{id: rn.ID, c: change{}}
+	x.c.add("refunded", nil, roundCents(fromCents(back)))
+	if err := setRenewal(context.WithValue(ctx, renewalExtraKey{}, x), tx, rn, cents, date, orig, origCur); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE subscription_renewals SET refunded = ? WHERE id = ?`, had+back, rn.ID)
+	return err
+}
+
 // setRenewal records a confirmed renewal as paid on date, cents (and orig
 // in origCur), and the change in its subscription's history.
 func setRenewal(ctx context.Context, tx *sql.Tx, rn *Renewal, cents int64, date string, orig sql.NullInt64, origCur string) error {
 	if !orig.Valid || origCur == "" {
 		orig, origCur = sql.NullInt64{}, ""
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE subscription_renewals SET date = ?, amount = ?, orig_amount = ?, orig_currency = ? WHERE id = ?`,
-		date, cents, orig, origCur, rn.ID); err != nil {
+	// Its amount changed (put right, or a refund taken back): what was noted
+	// as paid back of it no longer holds. A refund notes its own after this.
+	keep := rn.Amount != nil
+	if keep {
+		had, _ := toCents(*rn.Amount)
+		keep = had == cents
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE subscription_renewals SET date = ?, amount = ?, orig_amount = ?, orig_currency = ?, refunded = CASE WHEN ? THEN refunded ELSE 0 END WHERE id = ?`,
+		date, cents, orig, origCur, keep, rn.ID); err != nil {
 		return err
 	}
 	var wasPaid any

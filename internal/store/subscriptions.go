@@ -110,7 +110,13 @@ type Renewal struct {
 	EntryID        *int64   `json:"entry_id,omitempty"`
 	Skipped        bool     `json:"skipped,omitempty"`
 	Note           string   `json:"note,omitempty"`
-	CreatedAt      string   `json:"created_at"`
+	// Refunded is what was paid back of it, in part: Amount (and its
+	// entry's) is what's left. Refunded in full, it goes with its entry.
+	Refunded *float64 `json:"refunded,omitempty"`
+	// ExtraOf is set on an extra cost of a renewal, paid another way than
+	// it: the renewal's id. No renewal itself: it moves nothing along.
+	ExtraOf   *int64 `json:"extra_of,omitempty"`
+	CreatedAt string `json:"created_at"`
 }
 
 // RenewInput confirms a subscription's next renewal, or skips it.
@@ -175,9 +181,9 @@ func MonthlyShare(amount float64, every int, unit string) float64 {
 }
 
 const subscriptionCols = `s.id, s.name, s.amount, s.currency, s.type, s.card, s.every, s.unit, s.anchor, s.next_date, s.started_on, s.in_ledger, s.note, s.ended_on, s.created_at, s.updated_at,
-	(SELECT COUNT(*) FROM subscription_renewals r WHERE r.subscription_id = s.id AND NOT r.skipped),
+	(SELECT COUNT(*) FROM subscription_renewals r WHERE r.subscription_id = s.id AND NOT r.skipped AND r.extra_of IS NULL),
 	(SELECT COALESCE(SUM(r.amount), 0) FROM subscription_renewals r WHERE r.subscription_id = s.id AND NOT r.skipped),
-	(SELECT COALESCE(MAX(r.date), '') FROM subscription_renewals r WHERE r.subscription_id = s.id AND NOT r.skipped)`
+	(SELECT COALESCE(MAX(r.date), '') FROM subscription_renewals r WHERE r.subscription_id = s.id AND NOT r.skipped AND r.extra_of IS NULL)`
 
 func scanSubscription(row interface{ Scan(...any) error }) (*Subscription, error) {
 	var sb Subscription
@@ -468,12 +474,13 @@ func (s *Store) DeleteSubscription(ctx context.Context, ledgerID, id int64) erro
 	return nil
 }
 
-const renewalCols = `r.id, r.subscription_id, r.due_date, r.date, r.amount, r.orig_amount, r.orig_currency, r.entry_id, r.skipped, r.note, r.created_at`
+const renewalCols = `r.id, r.subscription_id, r.due_date, r.date, r.amount, r.orig_amount, r.orig_currency, r.entry_id, r.skipped, r.note, r.refunded, r.extra_of, r.created_at`
 
 func scanRenewal(row interface{ Scan(...any) error }) (*Renewal, error) {
 	var rn Renewal
-	var amount, orig, entry sql.NullInt64
-	if err := row.Scan(&rn.ID, &rn.SubscriptionID, &rn.DueDate, &rn.Date, &amount, &orig, &rn.OrigCurrency, &entry, &rn.Skipped, &rn.Note, &rn.CreatedAt); err != nil {
+	var amount, orig, entry, extraOf sql.NullInt64
+	var back int64
+	if err := row.Scan(&rn.ID, &rn.SubscriptionID, &rn.DueDate, &rn.Date, &amount, &orig, &rn.OrigCurrency, &entry, &rn.Skipped, &rn.Note, &back, &extraOf, &rn.CreatedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -491,6 +498,13 @@ func scanRenewal(row interface{ Scan(...any) error }) (*Renewal, error) {
 	}
 	if entry.Valid {
 		rn.EntryID = &entry.Int64
+	}
+	if back > 0 {
+		v := roundCents(fromCents(back))
+		rn.Refunded = &v
+	}
+	if extraOf.Valid {
+		rn.ExtraOf = &extraOf.Int64
 	}
 	return &rn, nil
 }
@@ -680,9 +694,42 @@ func (s *Store) UndoRenewal(ctx context.Context, ledgerID, id, only int64, today
 	if err != nil {
 		return nil, nil, err
 	}
+	// An extra cost, by its id: removed by itself (its entry with it), the renewals as they are.
+	if only != 0 {
+		var extra bool
+		err := tx.QueryRowContext(ctx, `SELECT extra_of IS NOT NULL FROM subscription_renewals WHERE subscription_id = ? AND id = ?`, id, only).Scan(&extra)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, err
+		}
+		if extra {
+			rn, err := scanRenewal(tx.QueryRowContext(ctx, `SELECT `+renewalCols+` FROM subscription_renewals r WHERE r.id = ?`, only))
+			if err != nil {
+				return nil, nil, err
+			}
+			if rn.EntryID != nil {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM entries WHERE ledger_id = ? AND id = ?`, ledgerID, *rn.EntryID); err != nil {
+					return nil, nil, err
+				}
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM subscription_renewals WHERE id = ?`, rn.ID); err != nil {
+				return nil, nil, err
+			}
+			c := change{}
+			c.add("due_date", nil, rn.DueDate)
+			renewalChange(c, rn)
+			if err := logSubscription(ctx, tx, id, SubscriptionExtraRemoved, c); err != nil {
+				return nil, nil, err
+			}
+			if err := tx.Commit(); err != nil {
+				return nil, nil, err
+			}
+			sb, err := s.GetSubscription(ctx, ledgerID, id, today)
+			return rn, sb, err
+		}
+	}
 	var latest, prevAmount int64
 	var prevAnchor int
-	if err := tx.QueryRowContext(ctx, `SELECT id, prev_amount, prev_anchor FROM subscription_renewals WHERE subscription_id = ? ORDER BY id DESC LIMIT 1`, id).
+	if err := tx.QueryRowContext(ctx, `SELECT id, prev_amount, prev_anchor FROM subscription_renewals WHERE subscription_id = ? AND extra_of IS NULL ORDER BY id DESC LIMIT 1`, id).
 		Scan(&latest, &prevAmount, &prevAnchor); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil, ErrNothingToUndo
@@ -701,7 +748,11 @@ func (s *Store) UndoRenewal(ctx context.Context, ledgerID, id, only int64, today
 			return nil, nil, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM subscription_renewals WHERE id = ?`, rn.ID); err != nil {
+	// Its extra costs go with it, and their entries.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM entries WHERE ledger_id = ? AND id IN (SELECT entry_id FROM subscription_renewals WHERE extra_of = ?)`, ledgerID, rn.ID); err != nil {
+		return nil, nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM subscription_renewals WHERE id = ? OR extra_of = ?`, rn.ID, rn.ID); err != nil {
 		return nil, nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE subscriptions SET next_date = ?, anchor = ?, amount = ?, updated_at = ? WHERE id = ?`,
@@ -826,7 +877,7 @@ func (s *Store) RenewalMonths(ctx context.Context, ledgerID int64, month string,
 	}
 	n = min(max(n, 1), 36)
 	first := last.AddDate(0, 1-n, 0)
-	rows, err := s.db.QueryContext(ctx, `SELECT substr(r.date, 1, 7), SUM(r.amount), COUNT(*)
+	rows, err := s.db.QueryContext(ctx, `SELECT substr(r.date, 1, 7), SUM(r.amount), SUM(r.extra_of IS NULL)
 		FROM subscription_renewals r JOIN subscriptions s ON s.id = r.subscription_id
 		WHERE s.ledger_id = ? AND NOT r.skipped AND r.date BETWEEN ? AND ?
 		GROUP BY 1`, ledgerID, first.Format(dateLayout), last.AddDate(0, 1, -1).Format(dateLayout))

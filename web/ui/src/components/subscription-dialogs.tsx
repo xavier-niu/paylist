@@ -77,77 +77,88 @@ const unitName = (u: CycleUnit, n: number) =>
   ({ day: tn(n, "day", "days"), week: tn(n, "week", "weeks"), month: tn(n, "month", "months"), year: tn(n, "year", "years") })[u]
 
 /**
- * How a subscription is cancelled: at the end of the cycle paid for, with no
- * refund (the usual way: it runs until it would have renewed, and ends then);
- * or now, its last renewal refunded.
+ * Cancelling a subscription, the same from everywhere (its forms, its rows).
+ * Nothing is cancelled ahead: one that won't renew is cancelled when its
+ * renewal comes to be confirmed, and ended the day it was due. Cancelled
+ * before then, it ends today, in the middle of what was paid for: the refund
+ * form opens on its last renewal's entry. Says so, with Undo (resumed as it
+ * was, due on the same day). done() once it's cancelled, and once it's
+ * resumed; closed() once it's cancelled, for the form it was asked from.
  */
-type CancelWay = "end" | "now"
-
-/** The day it ends, cancelled that way: when it would renew next, or today. */
-const endsOn = (sub: Subscription, way: CancelWay) => (way === "end" ? sub.next_date : today())
-
-function CancelChoice({ choice, sub }: { choice: { current: CancelWay }; sub: Subscription }) {
-  const [way, setWay] = useState<CancelWay>(choice.current)
-  const pick = (w: CancelWay) => {
-    choice.current = w
-    setWay(w)
-  }
-  const ends = sub.next_date
-  const items: [CancelWay, string, string][] = [
-    ["end", t("At the end of this cycle"), ends > today() ? t("Until {date}, no refund", { date: dateLabel(ends, { month: "short", day: "numeric" }) }) : t("No refund")],
-    ["now", t("Now, with a refund"), ""],
-  ]
-  return (
-    <div role="radiogroup" aria-label={t("When it ends")} className="grid gap-2">
-      {items.map(([w, title, note]) => (
-        <button
-          key={w}
-          type="button"
-          role="radio"
-          aria-checked={way === w}
-          onClick={() => pick(w)}
-          className={cn(
-            "flex items-start gap-3 rounded-[12px] px-3.5 py-3 text-left outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-ink/25",
-            way === w ? "shadow-[inset_0_0_0_1.5px_var(--ink)]" : "shadow-[inset_0_0_0_1px_var(--rule)] hover:bg-wash",
-          )}
-        >
-          <span aria-hidden="true" className={cn("mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border", way === w ? "border-ink" : "border-rule-2")}>
-            {way === w && <span className="size-2 rounded-full bg-ink" />}
-          </span>
-          <span className="grid gap-0.5">
-            <span className="text-[14px] font-medium">{title}</span>
-            {note && <span className="text-[13px] text-ink-2">{note}</span>}
-          </span>
-        </button>
-      ))}
-    </div>
-  )
-}
-
-/** Asks before cancelling a subscription, and how: at the end of this cycle (the default), or now, with a refund. */
-function askCancel(ask: ReturnType<typeof useConfirm>[0], sub: Subscription, run: (way: CancelWay) => void | Promise<void>) {
-  const choice = { current: "end" as CancelWay }
+export function askCancel(ask: ReturnType<typeof useConfirm>[0], sub: Subscription, refund: (of?: Entry) => void, done: () => void, closed?: () => void) {
+  const due = sub.next_date <= today()
   ask({
     title: t("Cancel {name}?", { name: sub.name }),
-    extra: <CancelChoice choice={choice} sub={sub} />,
+    body: due || !sub.last_paid ? undefined : t("It ends today, and its last renewal is refunded."),
     action: t("Cancel subscription"),
     dismiss: t("Keep it"),
-    run: () => run(choice.current),
+    run: async () => {
+      try {
+        await api.updateSubscription(sub.id, { ended_on: due ? sub.next_date : today() })
+      } catch (e) {
+        toast.error((e as Error).message)
+        return
+      }
+      if (!due) void refundLast(sub, refund).catch((e) => toast.error((e as Error).message))
+      toast.success(t("Cancelled {name}.", { name: sub.name }), {
+        action: {
+          label: t("Undo"),
+          onClick: () => {
+            api.updateSubscription(sub.id, { ended_on: "", next_date: sub.next_date }).then(done, (e) => toast.error((e as Error).message))
+          },
+        },
+      })
+      done()
+      closed?.()
+    },
   })
 }
 
-/** Cancelled now: the refund form, filled in from its last renewal's entry (none from a balance: nothing to record). */
+/** Cancelled before it was due: the refund form, on its last renewal's entry (paid from a balance, it has none: nothing to refund). */
 async function refundLast(sub: Subscription, refund: (of?: Entry) => void) {
-  const last = (await api.renewals(sub.id)).find((r) => !r.skipped && r.entry_id)
-  if (!last?.entry_id || !last.date) return
-  const { entries } = await api.entries(last.date.slice(0, 7))
-  const e = entries.find((x) => x.id === last.entry_id)
+  const last = (await api.renewals(sub.id)).find((r) => !r.skipped && !r.extra_of)
+  if (last) await refundRenewal(last, refund)
+}
+
+/**
+ * The Refund form on a paid renewal's entry (paid from a balance, it has
+ * none). Part of it back comes off it; all of it removes it, and, when it's
+ * its subscription's latest, cancels the subscription (the server's doing).
+ */
+export async function refundRenewal(r: Pick<Renewal, "entry_id" | "date">, refund: (of?: Entry) => void) {
+  if (!r.entry_id || !r.date) return
+  const { entries } = await api.entries(r.date.slice(0, 7))
+  const e = entries.find((x) => x.id === r.entry_id)
   if (e) refund(e)
 }
 
-/** What a toast says once it's cancelled: ending now, or on the day it would have renewed. */
-const cancelledText = (sub: Subscription, way: CancelWay) =>
-  way === "end" && sub.next_date > today() ? t("Cancelled {name}: it ends on {date}.", { name: sub.name, date: dateLabel(sub.next_date) }) : t("Cancelled {name}.", { name: sub.name })
+/**
+ * Resuming one cancelled, the same from everywhere (its form, its rows): it
+ * renews next on that day; says so, with Undo (cancelled again, as it was).
+ * done() once it's resumed, and once that's undone; closed() once it's
+ * resumed, for the form it was asked from.
+ */
+export async function resumeSubscription(sub: Subscription, next: string, done: () => void, closed?: () => void) {
+  try {
+    await api.updateSubscription(sub.id, { ended_on: "", next_date: next })
+  } catch (e) {
+    toast.error((e as Error).message)
+    return
+  }
+  toast.success(t("Resumed {name}.", { name: sub.name }), {
+    action: {
+      label: t("Undo"),
+      onClick: () => {
+        api.updateSubscription(sub.id, { ended_on: sub.ended_on, next_date: sub.next_date }).then(done, (e) => toast.error((e as Error).message))
+      },
+    },
+  })
+  done()
+  closed?.()
+}
+
+/** Whether a paid renewal's row stands for its subscription, to cancel it or resume it from: its latest paid. */
+export const latestPaid = (sub: Subscription, r: Pick<Renewal, "skipped" | "date" | "extra_of">) => !r.skipped && !r.extra_of && !!r.date && r.date === sub.last_paid
 
 /** A date worked out, not typed: shown in a field's place, greyed. */
 function ReadOnlyDate({ date }: { date: string }) {
@@ -368,12 +379,30 @@ export function SubscriptionDialog({
   }
   const cancelIt = () =>
     sub &&
-    askCancel(ask, sub, async (way) => {
-      await run(() => api.updateSubscription(sub.id, { ended_on: endsOn(sub, way) }), cancelledText(sub, way))
-      if (way === "now") void refundLast(sub, refund).catch((e) => toast.error((e as Error).message))
-    })
+    askCancel(
+      ask,
+      sub,
+      refund,
+      () => {
+        void reloadOptions()
+        bumpTable()
+        onSaved()
+      },
+      onClose,
+    )
   // Resumed, it renews next on the date in the form.
-  const resume = () => sub && void run(() => api.updateSubscription(sub.id, { ended_on: "", next_date: next }), t("Resumed {name}.", { name: sub.name }))
+  const resume = () =>
+    sub &&
+    void resumeSubscription(
+      sub,
+      next,
+      () => {
+        void reloadOptions()
+        bumpTable()
+        onSaved()
+      },
+      onClose,
+    )
   const remove = () => {
     if (!sub) return
     if (!confirmDelete) return setConfirmDelete(true)
@@ -529,15 +558,21 @@ export function SubscriptionDialog({
                   <li key={r.id} className="flex h-9 items-center gap-3 rounded-[8px] px-2 text-[13.5px] hover:bg-wash">
                     <span className="w-28 shrink-0 text-ink-2 tabular-nums">{dateLabel(r.skipped ? r.due_date : r.date!)}</span>
                     <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink-2">
-                      {r.skipped ? t("Skipped") : r.entry_id ? t("Paid") : t("Paid · Balance")}
+                      {r.skipped ? t("Skipped") : r.extra_of ? (r.entry_id ? t("Extra") : t("Extra · Balance")) : r.entry_id ? t("Paid") : t("Paid · Balance")}
                     </span>
                     {!r.skipped && r.amount != null && (
                       <span className="flex items-baseline gap-2 tabular-nums">
-                        {r.orig_currency && r.orig_amount != null && <span className="text-[12px] text-muted-foreground">{money(r.orig_amount, r.orig_currency)}</span>}
+                        {/* Part paid back: what it was before, struck through, as on the Subscriptions page. */}
+                        {r.refunded ? (
+                          <s className="text-[12px] text-muted-foreground">{money(r.amount + r.refunded, ledger.currency)}</s>
+                        ) : (
+                          r.orig_currency && r.orig_amount != null && <span className="text-[12px] text-muted-foreground">{money(r.orig_amount, r.orig_currency)}</span>
+                        )}
                         {money(r.amount, ledger.currency)}
                       </span>
                     )}
-                    {i === 0 && canWrite && (
+                    {/* The latest renewal can be taken back (an extra cost is none). */}
+                    {i === renewals.findIndex((x) => !x.extra_of) && canWrite && (
                       <button type="button" onClick={() => void undo()} disabled={busy} className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-sheet hover:text-ink" aria-label={t("Undo this renewal")} title={t("Undo this renewal")}>
                         <Undo2Icon className="size-3.5" />
                       </button>
@@ -568,9 +603,8 @@ export function SubscriptionDialog({
               )}
             </>
           )}
-          <span className="flex-1" />
           {canWrite && (
-            <button type="submit" className="btn" disabled={!ready || busy}>
+            <button type="submit" className="btn ml-auto" disabled={!ready || busy}>
               {busy && <Spinner className="size-3.5" />}
               {sub ? t("Save") : t("Add")}
             </button>
@@ -614,7 +648,7 @@ export function RenewDialog({
   const [exact, setExact] = useState(false)
   // Without a rate for its currency: what it came to in the ledger's, typed.
   const [inLedgerCur, setInLedgerCur] = useState("")
-  const [busy, setBusy] = useState<"confirm" | "cancel" | null>(null)
+  const [busy, setBusy] = useState<"confirm" | null>(null)
   useEffect(() => {
     if (!sub) return
     setInLedgerCur("")
@@ -670,38 +704,19 @@ export function RenewDialog({
     }
   }
 
-  // Not renewing at all: it ends at the end of this cycle (the day it was
-  // due), or now, with a refund; either way it's no longer due. Undo
-  // resumes it as it was, due on the same day.
-  const cancelIt = async (way: CancelWay) => {
-    if (!sub) return
-    setBusy("cancel")
-    try {
-      await api.updateSubscription(sub.id, { ended_on: endsOn(sub, way) })
-      if (way === "now") void refundLast(sub, refund).catch((e) => toast.error((e as Error).message))
-      toast.success(cancelledText(sub, way), {
-        action: {
-          label: t("Undo"),
-          onClick: () => {
-            api.updateSubscription(sub.id, { ended_on: "", next_date: sub.next_date }).then(
-              () => {
-                bumpTable()
-                onDone()
-              },
-              (e) => toast.error((e as Error).message),
-            )
-          },
-        },
-      })
-      bumpTable()
-      onDone()
-      onClose()
-    } catch (e) {
-      toast.error((e as Error).message)
-    } finally {
-      setBusy(null)
-    }
-  }
+  // Not renewing at all: cancelled, as from anywhere (askCancel); either way it's no longer due.
+  const cancelIt = () =>
+    sub &&
+    askCancel(
+      ask,
+      sub,
+      refund,
+      () => {
+        bumpTable()
+        onDone()
+      },
+      onClose,
+    )
 
   const note = sub ? shortMonthNote(sub, next) : ""
   return (
@@ -802,18 +817,19 @@ export function RenewDialog({
           {note && <Hint>{note}</Hint>}
         </div>
         <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-1.5 border-t border-rule bg-sheet px-5 py-3.5">
-          <button type="button" className="btn ghost !text-red" onClick={() => sub && askCancel(ask, sub, cancelIt)} disabled={!!busy}>
-            {busy === "cancel" && <Spinner className="size-3.5" />}
+          <button type="button" className="btn ghost !text-red" onClick={cancelIt} disabled={!!busy}>
             {t("Cancel subscription")}
           </button>
-          <span className="flex-1" />
-          <button type="button" className="btn ghost" onClick={onClose}>
-            {t("Close")}
-          </button>
-          <button type="submit" className="btn" disabled={!ready || !!busy}>
-            {busy === "confirm" && <Spinner className="size-3.5" />}
-            {t("Confirm")}
-          </button>
+          {/* Together at the right, on a line of their own when the footer wraps (a phone). */}
+          <span className="ml-auto flex items-center gap-1.5">
+            <button type="button" className="btn ghost" onClick={onClose}>
+              {t("Close")}
+            </button>
+            <button type="submit" className="btn" disabled={!ready || !!busy}>
+              {busy === "confirm" && <Spinner className="size-3.5" />}
+              {t("Confirm")}
+            </button>
+          </span>
         </div>
       </form>
     </Sheet>
@@ -826,8 +842,22 @@ export function RenewDialog({
  * one, changes with it; the subscription's own amount stays.
  */
 /** sub: the renewal's subscription, to offer what it came to for the renewals after. */
-export function RenewalEditDialog({ renewal, sub, onClose, onSaved }: { renewal: LedgerRenewal | null; sub?: Subscription; onClose: () => void; onSaved: (r: LedgerRenewal) => void }) {
-  const { ledger, bumpTable, options } = useApp()
+export function RenewalEditDialog({
+  renewal,
+  sub,
+  onClose,
+  onSaved,
+  onExtra,
+}: {
+  renewal: LedgerRenewal | null
+  sub?: Subscription
+  onClose: () => void
+  onSaved: (r: LedgerRenewal) => void
+  /** Asked to add an extra cost to it (the form for that opens in this one's place). */
+  onExtra?: (r: LedgerRenewal) => void
+}) {
+  const { ledger, bumpTable, options, refund } = useApp()
+  const [ask, asking] = useConfirm()
   const shown = useLast(renewal)
   const [date, setDate] = useState("")
   const [amount, setAmount] = useState("")
@@ -858,7 +888,8 @@ export function RenewalEditDialog({ renewal, sub, onClose, onSaved }: { renewal:
   const foreign = !!r?.orig_currency
   const ready = !!r && date !== "" && Number.isFinite(n) && n >= 0 && (!foreign || (Number.isFinite(o) && o >= 0))
   // What the renewals after would cost, in the subscription's currency, when it's running and that differs from its amount now.
-  const next = !r || !sub || sub.ended_on ? NaN : foreign ? (r.orig_currency === sub.currency ? o : NaN) : sub.currency === ledger.currency ? n : NaN
+  // (Not one refunded in part: what's left of it isn't what the next will cost.)
+  const next = !r || !sub || sub.ended_on || r.refunded || r.extra_of ? NaN : foreign ? (r.orig_currency === sub.currency ? o : NaN) : sub.currency === ledger.currency ? n : NaN
   const offerAhead = !!sub && Number.isFinite(next) && next >= 0 && Math.round(next * 100) !== Math.round(sub.amount * 100)
   const save = async (e: FormEvent) => {
     e.preventDefault()
@@ -890,7 +921,7 @@ export function RenewalEditDialog({ renewal, sub, onClose, onSaved }: { renewal:
         <form onSubmit={save} className="min-w-0">
           <div className="px-7 pt-6 pb-1">
             <DialogTitle className="flex items-center gap-2 text-[13px] font-normal text-ink-2">
-              <PencilIcon aria-hidden="true" className="size-4" /> {t("Change renewal")}
+              <PencilIcon aria-hidden="true" className="size-4" /> {r?.extra_of ? t("Change extra cost") : t("Change renewal")}
             </DialogTitle>
             <div className="mt-2 text-[17px] font-semibold">{r?.name}</div>
             <DialogDescription className="mt-0.5 text-[13px] text-ink-2">{r && t("Due {date}", { date: dateLabel(r.due_date) })}</DialogDescription>
@@ -962,6 +993,171 @@ export function RenewalEditDialog({ renewal, sub, onClose, onSaved }: { renewal:
               </span>
             </Line>
           </div>
+          {/* Its own history: confirmed, put right, part refunded, extra costs. */}
+          {r && sub && <SubscriptionHistory sub={sub} due={r.due_date} stamp={`${r.id} ${r.amount} ${r.date} ${r.note} ${r.entry_id}`} />}
+          <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-1.5 border-t border-rule bg-sheet px-5 py-3.5">
+            {/* An extra cost, paid another way than its renewal: removed, its entry with it. */}
+            {renewal?.extra_of && (
+              <button
+                type="button"
+                className="btn ghost !text-red"
+                disabled={busy}
+                onClick={() => {
+                  const x = renewal
+                  api.undoRenewal(x.subscription_id, x.id).then(
+                    () => {
+                      toast.success(t("Removed the extra cost."))
+                      bumpTable()
+                      onClose()
+                    },
+                    (e) => toast.error((e as Error).message),
+                  )
+                }}
+              >
+                <Trash2Icon /> {t("Remove")}
+              </button>
+            )}
+            {/* What it came to beyond itself, this cycle: onto it, or an entry of its own. */}
+            {renewal && !renewal.extra_of && onExtra && (
+              <button type="button" className="btn ghost" onClick={() => onExtra(renewal)}>
+                <PlusIcon /> {t("Extra cost")}
+              </button>
+            )}
+            {/* What came back of it: part comes off it; all of the latest cancels its subscription. */}
+            {renewal?.entry_id && (
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() => {
+                  const x = renewal
+                  onClose()
+                  void refundRenewal(x, refund).catch((e) => toast.error((e as Error).message))
+                }}
+              >
+                <Undo2Icon /> {t("Refund")}
+              </button>
+            )}
+            {/* Paid from a balance, there's nothing to refund: its subscription's latest is cancelled from here; or, cancelled, resumed (when it would renew next is still to come). */}
+            {renewal && sub && latestPaid(sub, renewal) && !sub.ended_on && !renewal.entry_id && (
+              <button type="button" className="btn ghost !text-red" onClick={() => askCancel(ask, sub, refund, bumpTable, onClose)}>
+                {t("Cancel subscription")}
+              </button>
+            )}
+            {renewal && sub && latestPaid(sub, renewal) && !!sub.ended_on && sub.next_date >= today() && (
+              <button type="button" className="btn ghost" onClick={() => void resumeSubscription(sub, sub.next_date, bumpTable, onClose)}>
+                <RotateCcwIcon /> {t("Resume")}
+              </button>
+            )}
+            {/* Together at the right, on a line of their own when the footer wraps (a phone). */}
+            <span className="ml-auto flex items-center gap-1.5">
+              <button type="button" className="btn ghost" onClick={onClose}>
+                {t("Close")}
+              </button>
+              <button type="submit" className="btn" disabled={!ready || busy}>
+                {busy && <Spinner className="size-3.5" />}
+                {t("Save")}
+              </button>
+            </span>
+          </div>
+        </form>
+      </DialogContent>
+      {asking}
+    </Dialog>
+  )
+}
+
+/**
+ * An extra cost of a paid renewal: what it came to beyond itself in the cycle
+ * it paid for (a phone plan's calls past its allowance). Paid as the renewal
+ * was, it's added onto it, and its entry; paid another way, it's an entry of
+ * its own, on its day. Either way the subscription's amount, and when it
+ * renews next, stay as they are.
+ */
+export function RenewalExtraDialog({ renewal, onClose }: { renewal: LedgerRenewal | null; onClose: () => void }) {
+  const { ledger, bumpTable, options } = useApp()
+  const r = useLast(renewal)
+  const [amount, setAmount] = useState("")
+  const [inLedger, setInLedger] = useState(true)
+  const [card, setCard] = useState("")
+  const [date, setDate] = useState(today())
+  const [note, setNote] = useState("")
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (!renewal) return
+    setAmount("")
+    setInLedger(!!renewal.entry_id)
+    setCard(renewal.card)
+    setDate(today())
+    setNote("")
+  }, [renewal])
+
+  const n = parseAmount(amount)
+  const ready = !!r && Number.isFinite(n) && n > 0 && date !== ""
+  // Paid as the renewal was: onto it. Another way: an entry of its own, which has its day.
+  const same = !!r && inLedger === !!r.entry_id && (!inLedger || card === r.card)
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!r || !ready || busy) return
+    setBusy(true)
+    try {
+      await api.addRenewalExtra(r.subscription_id, r.id, { amount: n, in_ledger: inLedger, ...(inLedger ? { card } : {}), ...(same ? {} : { date }), note: note.trim() })
+      toast.success(t("Added an extra cost of {amount} to {name}.", { amount: money(n, ledger.currency), name: r.name }))
+      bumpTable()
+      onClose()
+    } catch (err) {
+      toast.error((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog open={!!renewal} onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className={sheet}>
+        <form onSubmit={save} className="min-w-0">
+          <div className="px-7 pt-6 pb-1">
+            <DialogTitle className="flex items-center gap-2 text-[13px] font-normal text-ink-2">
+              <PlusIcon aria-hidden="true" className="size-4" /> {t("Extra cost")}
+            </DialogTitle>
+            <div className="mt-2 text-[17px] font-semibold">{r?.name}</div>
+            <DialogDescription className="mt-0.5 text-[13px] text-ink-2">
+              {r && r.amount != null && t("Paid {amount} on {date}", { amount: money(r.amount, ledger.currency), date: dateLabel(r.date ?? r.due_date) })}
+            </DialogDescription>
+          </div>
+          <div className="grid gap-0.5 px-7 pt-3 pb-5">
+            <Line icon={<HashIcon />} label={t("Amount")} htmlFor="extra-amount">
+              <span className={cn("flex items-center gap-1.5 px-2", box)}>
+                <span className="text-muted-foreground">{currencySymbol(ledger.currency)}</span>
+                <input id="extra-amount" name="amount" autoComplete="off" autoFocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} onBlur={() => setAmount(settleAmount)} placeholder="0.00" className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
+                <Sum text={amount} />
+              </span>
+            </Line>
+            <Line icon={<CreditCardIcon />} label={t("Paid with")}>
+              <OptionSelect
+                kind="card"
+                label={t("Paid with")}
+                placeholder={t("Empty")}
+                value={inLedger ? card : ""}
+                options={options.cards}
+                onChange={(v) => {
+                  setCard(v)
+                  setInLedger(true)
+                }}
+                extra={{ label: t("Balance"), picked: !inLedger, onPick: () => setInLedger(false) }}
+                className={box}
+              />
+            </Line>
+            {/* Paid another way: an entry of its own, on the day it was paid. */}
+            {!same && (
+              <Line icon={<CalendarIcon />} label={t("Paid on")}>
+                <DatePicker value={date} onChange={setDate} label={t("Paid on")} className={cn("h-[34px] px-2 text-[14px]", box)} />
+              </Line>
+            )}
+            <Line icon={<StickyNoteIcon />} label={t("Note")} htmlFor="extra-note">
+              <span className={cn("flex items-center px-2", box)}>
+                <input id="extra-note" name="note" autoComplete="off" value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("Optional")} maxLength={500} className="h-[34px] w-full min-w-0 bg-transparent text-[14px] outline-none placeholder:text-muted-foreground" />
+              </span>
+            </Line>
+          </div>
           <div className="sticky bottom-0 z-10 flex items-center gap-1.5 border-t border-rule bg-sheet px-5 py-3.5">
             <span className="flex-1" />
             <button type="button" className="btn ghost" onClick={onClose}>
@@ -969,7 +1165,7 @@ export function RenewalEditDialog({ renewal, sub, onClose, onSaved }: { renewal:
             </button>
             <button type="submit" className="btn" disabled={!ready || busy}>
               {busy && <Spinner className="size-3.5" />}
-              {t("Save")}
+              {t("Add")}
             </button>
           </div>
         </form>

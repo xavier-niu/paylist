@@ -29,6 +29,26 @@ type deletedRow struct {
 	UpdatedAt    string `json:"updated_at"`
 }
 
+// deletedRenewal is a renewal gone with its entry, as it was.
+type deletedRenewal struct {
+	ID             int64  `json:"id"`
+	SubscriptionID int64  `json:"subscription_id"`
+	DueDate        string `json:"due_date"`
+	Date           string `json:"date"`
+	Amount         *int64 `json:"amount,omitempty"`
+	OrigAmount     *int64 `json:"orig_amount,omitempty"`
+	OrigCurrency   string `json:"orig_currency,omitempty"`
+	PrevAmount     int64  `json:"prev_amount"`
+	PrevAnchor     int64  `json:"prev_anchor"`
+	Note           string `json:"note,omitempty"`
+	Refunded       int64  `json:"refunded,omitempty"`
+	ExtraOf        *int64 `json:"extra_of,omitempty"`
+	// Ended is the day its subscription was cancelled by its refund in full
+	// (endWithRefund): brought back, the subscription is resumed.
+	Ended     string `json:"ended,omitempty"`
+	CreatedAt string `json:"created_at"`
+}
+
 type deletedEvent struct {
 	UserID    *int64 `json:"user_id,omitempty"`
 	Via       string `json:"via"`
@@ -39,8 +59,11 @@ type deletedEvent struct {
 
 // deleteEntries deletes a ledger's entries by id, why (EntryDeleted or
 // EntryRefundedFully), keeping each to be brought back; a renewal's entry
-// gone is noted in its subscription's history (the renewal stays, paid).
-func (s *Store) deleteEntries(ctx context.Context, tx *sql.Tx, ledgerID int64, ids []int64, reason string) (int64, error) {
+// gone is noted in its subscription's history. With drop, that renewal goes
+// too, kept with the entry to come back with it: not charged after all, it
+// leaves the list, and the subscription isn't due again (when it renews next
+// stays as it was); without (its renewal put on a balance), it stays, paid.
+func (s *Store) deleteEntries(ctx context.Context, tx *sql.Tx, ledgerID int64, ids []int64, reason string, drop bool) (int64, error) {
 	ph := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
 	args := []any{ledgerID}
 	for _, id := range ids {
@@ -105,8 +128,30 @@ func (s *Store) deleteEntries(ctx context.Context, tx *sql.Tx, ledgerID int64, i
 		er.Close()
 		row, _ := json.Marshal(g.row)
 		hist, _ := json.Marshal(evs)
-		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO deleted_entries (id, ledger_id, entry, events, renewal_id, reason, user_id, via, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			g.id, ledgerID, string(row), string(hist), g.renewal, reason, user, a.Via, ts); err != nil {
+		// Its renewal, as it was, to go with it.
+		kept, extra := "", false
+		if drop && g.renewal.Valid {
+			var r deletedRenewal
+			var amount, orig sql.NullInt64
+			if err := tx.QueryRowContext(ctx, `SELECT id, subscription_id, due_date, date, amount, orig_amount, orig_currency, prev_amount, prev_anchor, note, refunded, extra_of, created_at
+				FROM subscription_renewals WHERE id = ?`, g.renewal.Int64).
+				Scan(&r.ID, &r.SubscriptionID, &r.DueDate, &r.Date, &amount, &orig, &r.OrigCurrency, &r.PrevAmount, &r.PrevAnchor, &r.Note, &r.Refunded, &r.ExtraOf, &r.CreatedAt); err != nil {
+				return 0, err
+			}
+			if amount.Valid {
+				r.Amount = &amount.Int64
+			}
+			if orig.Valid {
+				r.OrigAmount = &orig.Int64
+			}
+			b, _ := json.Marshal(r)
+			kept, extra = string(b), r.ExtraOf != nil
+			if _, err := tx.ExecContext(ctx, `DELETE FROM subscription_renewals WHERE id = ?`, r.ID); err != nil {
+				return 0, err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO deleted_entries (id, ledger_id, entry, events, renewal_id, renewal, reason, user_id, via, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			g.id, ledgerID, string(row), string(hist), g.renewal, kept, reason, user, a.Via, ts); err != nil {
 			return 0, err
 		}
 		if g.sub.Valid {
@@ -117,7 +162,17 @@ func (s *Store) deleteEntries(ctx context.Context, tx *sql.Tx, ledgerID int64, i
 			if reason == EntryRefundedFully {
 				c["refunded"] = []any{nil, true}
 			}
-			if err := logSubscription(ctx, tx, g.sub.Int64, SubscriptionEntryDeleted, c); err != nil {
+			if kept != "" {
+				// The renewal went with its entry.
+				c["gone"] = []any{nil, true}
+			}
+			action := SubscriptionEntryDeleted
+			if extra {
+				// An extra cost, not a renewal: removed.
+				action = SubscriptionExtraRemoved
+				delete(c, "gone")
+			}
+			if err := logSubscription(ctx, tx, g.sub.Int64, action, c); err != nil {
 				return 0, err
 			}
 		}
@@ -150,10 +205,10 @@ func (s *Store) RestoreEntries(ctx context.Context, ledgerID int64, ids []int64)
 	defer tx.Rollback()
 	back := []int64{}
 	for _, id := range ids {
-		var rowJSON, evJSON, reason, via, at string
+		var rowJSON, evJSON, keptJSON, reason, via, at string
 		var renewal, user sql.NullInt64
-		err := tx.QueryRowContext(ctx, `SELECT entry, events, renewal_id, reason, user_id, via, deleted_at FROM deleted_entries WHERE ledger_id = ? AND id = ?`, ledgerID, id).
-			Scan(&rowJSON, &evJSON, &renewal, &reason, &user, &via, &at)
+		err := tx.QueryRowContext(ctx, `SELECT entry, events, renewal_id, renewal, reason, user_id, via, deleted_at FROM deleted_entries WHERE ledger_id = ? AND id = ?`, ledgerID, id).
+			Scan(&rowJSON, &evJSON, &renewal, &keptJSON, &reason, &user, &via, &at)
 		if err == sql.ErrNoRows {
 			return nil, fmt.Errorf("entry %d can't be brought back: it wasn't deleted in the last 30 days", id)
 		}
@@ -207,8 +262,48 @@ func (s *Store) RestoreEntries(ctx context.Context, ledgerID int64, ids []int64)
 		if err := logEntry(ctx, tx, eid, EntryRestored, change{}); err != nil {
 			return nil, err
 		}
-		// Linked again to the renewal that added it, if that's still there without an entry.
-		if renewal.Valid {
+		// Its renewal back with it, as it was, if its subscription is still there
+		// (and nothing has taken the renewal's id).
+		if keptJSON != "" {
+			var r deletedRenewal
+			if err := json.Unmarshal([]byte(keptJSON), &r); err != nil {
+				return nil, err
+			}
+			res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO subscription_renewals (id, subscription_id, due_date, date, amount, orig_amount, orig_currency, entry_id, skipped, prev_amount, prev_anchor, note, refunded, extra_of, created_at)
+				SELECT ?, sb.id, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ? FROM subscriptions sb WHERE sb.id = ? AND sb.ledger_id = ?`,
+				r.ID, r.DueDate, r.Date, r.Amount, r.OrigAmount, r.OrigCurrency, eid, r.PrevAmount, r.PrevAnchor, r.Note, r.Refunded, r.ExtraOf, r.CreatedAt, r.SubscriptionID, ledgerID)
+			if err != nil {
+				return nil, err
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				c := change{}
+				c.add("due_date", nil, r.DueDate)
+				c.add("date", nil, row.Date)
+				c.add("paid", nil, roundCents(fromCents(row.Amount)))
+				action := SubscriptionEntryRestored
+				if r.ExtraOf != nil {
+					action = SubscriptionExtraAdded
+				}
+				if err := logSubscription(ctx, tx, r.SubscriptionID, action, c); err != nil {
+					return nil, err
+				}
+				// Its refund in full had cancelled the subscription: resumed, if it's still as that left it.
+				if r.Ended != "" {
+					res, err := tx.ExecContext(ctx, `UPDATE subscriptions SET ended_on = '', updated_at = ? WHERE id = ? AND ledger_id = ? AND ended_on = ?`, now(), r.SubscriptionID, ledgerID, r.Ended)
+					if err != nil {
+						return nil, err
+					}
+					if n, _ := res.RowsAffected(); n > 0 {
+						c := change{}
+						c.add("ended_on", r.Ended, "")
+						if err := logSubscription(ctx, tx, r.SubscriptionID, SubscriptionResumed, c); err != nil {
+							return nil, err
+						}
+					}
+				}
+			}
+		} else if renewal.Valid {
+			// Linked again to the renewal that added it, if that's still there without an entry.
 			var sub int64
 			var due string
 			err := tx.QueryRowContext(ctx, `SELECT r.subscription_id, r.due_date FROM subscription_renewals r JOIN subscriptions sb ON sb.id = r.subscription_id

@@ -24,7 +24,8 @@ import (
 //   DELETE /api/subscriptions/{id}
 //   GET    /api/subscriptions/{id}/renewals          its renewals, the latest first
 //   POST   /api/subscriptions/{id}/renew             confirm (or skip) the next renewal
-//   POST   /api/subscriptions/{id}/undo              take back the latest ({renewal_id}: if it's that one)
+//   POST   /api/subscriptions/{id}/undo              take back the latest ({renewal_id}: if it's that one; or remove that extra cost)
+//   POST   /api/subscriptions/{id}/renewals/{renewal}/extra   an extra cost of it: onto it, or an entry of its own
 
 // subscriptionList is a ledger's subscriptions as the app and agents see
 // them: each with what it comes to a month in the ledger's currency, and
@@ -342,6 +343,37 @@ func (s *Server) handleRenew(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, renewed{rn, sb})
 }
 
+// handleAddRenewalExtra adds an extra cost to a confirmed renewal: onto it
+// when paid as it was, or as an entry of its own.
+func (s *Server) handleAddRenewalExtra(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "subscription")
+	if !ok {
+		return
+	}
+	rid, err := strconv.ParseInt(r.PathValue("renewal"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "No such renewal.")
+		return
+	}
+	var req struct {
+		store.ExtraInput
+		Today string `json:"today"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	rn, err := s.opts.Store.AddRenewalExtra(r.Context(), currentLedger(r.Context()).ID, id, rid, req.ExtraInput, requestToday(req.Today))
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "No such renewal.")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, sentence(err))
+		return
+	}
+	writeJSON(w, http.StatusOK, rn)
+}
+
 func (s *Server) handleUndoRenewal(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "subscription")
 	if !ok {
@@ -476,6 +508,10 @@ func (s *Server) handleExportRenewals(w http.ResponseWriter, r *http.Request) {
 		case rn.EntryID == nil:
 			// Paid from a balance, which the ledger doesn't show.
 			card = "Balance"
+		}
+		if rn.ExtraOf != nil {
+			// An extra cost of a renewal, paid another way than it.
+			status = "extra"
 		}
 		_ = cw.Write([]string{csvSafe(rn.Name), csvSafe(rn.Type), amount, rn.Date, rn.DueDate, card, status, orig, rn.OrigCurrency, csvSafe(rn.Note)})
 	}

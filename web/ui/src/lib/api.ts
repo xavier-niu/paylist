@@ -116,12 +116,14 @@ export interface EntryEvent {
 
 /** A step in a subscription's history: as an entry's, its own actions. */
 export type SubscriptionEvent = Omit<EntryEvent, "action"> & {
-  action: "created" | "changed" | "renewed" | "skipped" | "undone" | "renewal_changed" | "entry_deleted" | "entry_restored" | "cancelled" | "resumed"
+  action: "created" | "changed" | "renewed" | "skipped" | "undone" | "renewal_changed" | "entry_deleted" | "entry_restored" | "extra_added" | "extra_removed" | "cancelled" | "resumed"
 }
 
 /** What a refund did: deleted a purchase, added a negative amount, or found several to pick from. */
 export interface RefundResult {
   refunded?: Entry
+  /** The subscription that ended with it: all of its latest renewal refunded. */
+  cancelled?: Subscription
   /** Part refunded: the purchase as it now is. */
   reduced?: Entry
   added?: Entry
@@ -326,6 +328,10 @@ export interface Renewal {
   entry_id?: number
   skipped?: boolean
   note?: string
+  /** What was paid back of it, in part: amount is what's left. */
+  refunded?: number
+  /** An extra cost of a renewal, paid another way than it: that renewal's id. No renewal itself. */
+  extra_of?: number
   created_at: string
 }
 
@@ -568,6 +574,9 @@ export const api = {
     return request<RenewalTable>("GET", `/api/renewals?${q}`)
   },
   /** Puts a confirmed renewal right: when it was paid, what it came to. Its entry changes with it. */
+  /** An extra cost of a renewal: added onto it when paid as it was (the renewal comes back), or an entry of its own (that extra comes back). */
+  addRenewalExtra: (subscription: number, id: number, r: { amount: number; in_ledger?: boolean; card?: string; date?: string; note?: string }) =>
+    request<LedgerRenewal>("POST", `/api/subscriptions/${subscription}/renewals/${id}/extra`, { ...r, today: today() }),
   updateRenewal: (subscription: number, id: number, r: RenewalInput) => request<LedgerRenewal>("PUT", `/api/subscriptions/${subscription}/renewals/${id}`, r),
   /** Takes back the latest renewal, deleting the entry it added; with renewal, only if that one is still the latest. */
   undoRenewal: (id: number, renewal?: number) => request<{ renewal: Renewal; subscription: Subscription }>("POST", `/api/subscriptions/${id}/undo`, { renewal_id: renewal, today: today() }),

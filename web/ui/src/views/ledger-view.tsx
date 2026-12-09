@@ -6,7 +6,7 @@ import { useConfirm } from "@/components/confirm"
 import { DatePicker } from "@/components/date-picker"
 import { parseAmount } from "@/lib/amount"
 import { RenewalMark } from "@/components/renewal-mark"
-import { askDeleteEntries, renewalChoice, toastDeleted } from "@/components/delete-entries"
+import { toastDeleted } from "@/components/delete-entries"
 import { HistoryButton } from "@/components/entry-history"
 import { FilterLine, isActive, newFilter, passes, SortLine, ToolbarSearch, ToolbarToggle, type Filter } from "@/components/ledger-filters"
 import { MonthHeading } from "@/components/month-picker"
@@ -216,23 +216,7 @@ export function LedgerView({ month, setMonth, typeParam = "" }: { month: string;
 
   // Deleted, with Undo: brought back as they were, the table reloaded.
   const remove = (ids: number[]) => {
-    // Some added by renewals: asked whether to take those back too.
     const list = (entries ?? []).filter((e) => ids.includes(e.id))
-    if (list.some((e) => e.subscription)) {
-      return askDeleteEntries(
-        ask,
-        list,
-        (tookBack) => {
-          setEntries((l) => (l ?? []).filter((e) => !ids.includes(e.id)))
-          setSelected(new Set())
-          void reloadOptions()
-          loadStats()
-          // The subscriptions changed too: what waits to be confirmed, and the rest.
-          if (tookBack) bumpTable()
-        },
-        bumpTable,
-      )
-    }
     ask({
       title: tn(ids.length, "Delete this entry?", "Delete {n} entries?"),
       action: t("Delete"),
@@ -243,6 +227,8 @@ export function LedgerView({ month, setMonth, typeParam = "" }: { month: string;
           setSelected(new Set())
           void reloadOptions()
           loadStats()
+          // A renewal's among them: gone with it, so the subscriptions changed too.
+          if (list.some((e) => e.subscription)) bumpTable()
           toastDeleted(list, bumpTable)
         } catch (e) {
           toast.error((e as Error).message)
@@ -261,29 +247,22 @@ export function LedgerView({ month, setMonth, typeParam = "" }: { month: string;
       setSelected(new Set())
       return
     }
-    const r = renewalChoice(list)
     ask({
       title: tn(list.length, "Refund this purchase?", "Refund {n} purchases?"),
-      body:
-        r.linked === 0
-          ? t("They're refunded in full, and leave the ledger.")
-          : tn(r.linked, "They're refunded in full, and leave the ledger. One was added by confirming a subscription's renewal.", "They're refunded in full, and leave the ledger. {n} were added by confirming a subscription's renewal."),
-      extra: r.extra,
+      body: t("They're refunded in full, and leave the ledger."),
       action: t("Refund"),
       tone: "default",
       run: async () => {
         const done: Entry[] = []
-        let gone = new Set<number>()
         try {
-          gone = await r.takeBack()
-          for (const e of list.filter((e) => !gone.has(e.id))) {
+          for (const e of list) {
             const res = await api.refund({ id: e.id })
             if (res.refunded) done.push(res.refunded)
           }
         } catch (err) {
           toast.error((err as Error).message)
         }
-        setEntries((l) => (l ?? []).filter((e) => !gone.has(e.id) && !done.some((d) => d.id === e.id)))
+        setEntries((l) => (l ?? []).filter((e) => !done.some((d) => d.id === e.id)))
         setSelected(new Set())
         bumpTable()
         loadStats()
@@ -297,7 +276,6 @@ export function LedgerView({ month, setMonth, typeParam = "" }: { month: string;
               },
             },
           })
-        if (gone.size > 0) toast.success(tn(gone.size, "Refunded, and took back the renewal: it's to be confirmed again.", "Refunded, and took back {n} renewals: they're to be confirmed again."))
       },
     })
   }

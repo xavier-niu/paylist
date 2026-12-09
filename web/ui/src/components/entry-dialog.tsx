@@ -3,8 +3,8 @@ import { CalendarIcon, CheckIcon, ChevronDownCircleIcon, CoinsIcon, HashIcon, Pe
 import { toast } from "sonner"
 
 import { DatePicker } from "@/components/date-picker"
-import { useConfirm } from "@/components/confirm"
-import { askDeleteEntries, renewalChoice, toastDeleted } from "@/components/delete-entries"
+import { toastDeleted } from "@/components/delete-entries"
+import { RenewalMark } from "@/components/renewal-mark"
 import { EntryHistory } from "@/components/entry-history"
 import { ChoiceSelect, focusField, OptionSelect, Tag } from "@/components/option-select"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
@@ -17,7 +17,7 @@ import { Original, Sum } from "@/lib/money"
 import { optionColor, useApp } from "@/lib/state"
 import { matchAt } from "@/lib/search"
 import { cn } from "@/lib/utils"
-import { t, tn } from "@/lib/i18n"
+import { t } from "@/lib/i18n"
 
 /**
  * The form for one entry: new ones (the New button, or N), added one after
@@ -44,7 +44,6 @@ export function EntryDialog({
   of?: Entry | null
 }) {
   const { options, reloadOptions, bumpTable, ledger } = useApp()
-  const [ask, asking] = useConfirm()
   const [name, setName] = useState("")
   const [amount, setAmount] = useState("")
   const [type, setType] = useState("")
@@ -301,32 +300,8 @@ export function EntryDialog({
   const left = picked ? Math.round((picked.amount - Math.abs(n)) * 100) / 100 : 0
   const ready = refund && picked ? Number.isFinite(n) && n !== 0 && !tooMuch : readyFull
 
-  // A renewal's entry refunded in full: asked first whether to take the renewal back too.
-  const applyRefund = async () => {
-    if (!picked || partial || !picked.subscription) return refundNow()
-    const r = renewalChoice([picked])
-    ask({
-      title: t("Refund this purchase?"),
-      body: t("It was added by confirming a subscription's renewal."),
-      extra: r.extra,
-      action: t("Refund"),
-      tone: "default",
-      run: async () => {
-        try {
-          if ((await r.takeBack()).size > 0) {
-            toast.success(tn(1, "Refunded, and took back the renewal: it's to be confirmed again.", "Refunded, and took back {n} renewals: they're to be confirmed again."))
-            bumpTable()
-            void reloadOptions()
-            onOpenChange(false)
-            return
-          }
-          await refundNow()
-        } catch (err) {
-          toast.error((err as Error).message)
-        }
-      },
-    })
-  }
+  // A renewal's entry refunded in full takes its renewal with it (the server's doing): nothing to ask.
+  const applyRefund = () => refundNow()
 
   const refundNow = async () => {
     const paidElsewhere = foreign ? { orig_amount: Math.abs(typed), orig_currency: cur } : {}
@@ -345,7 +320,8 @@ export function EntryDialog({
     }
     if (res.refunded) {
       const { id, name } = res.refunded
-      toast.success(t("Refunded: deleted {name}.", { name }), {
+      // All of a subscription's latest renewal back: it's cancelled with it (Undo resumes it).
+      toast.success(res.cancelled ? t("Refunded {name}: it's cancelled.", { name: res.cancelled.name }) : t("Refunded: deleted {name}.", { name }), {
         action: {
           label: t("Undo"),
           // The same entry back: its history, and the renewal that added it.
@@ -411,21 +387,6 @@ export function EntryDialog({
 
   const remove = async () => {
     if (!entry) return
-    // Added by a renewal: asked whether to take the renewal back too.
-    if (entry.subscription) {
-      askDeleteEntries(
-        ask,
-        [entry],
-        () => {
-          bumpTable()
-          void reloadOptions()
-          onSaved?.(null)
-          onOpenChange(false)
-        },
-        bumpTable,
-      )
-      return
-    }
     if (!confirmDelete) {
       setConfirmDelete(true)
       return
@@ -585,7 +546,7 @@ export function EntryDialog({
             {refund && picked && (
               // The picked purchase's amount, as it is, under the refund that comes off it.
               <div className={row}>
-                <span className={name_}><HashIcon /> {t("Amount")}</span>
+                <span className={name_}><HashIcon /> {t("Paid")}</span>
                 <span className="flex items-baseline gap-2 px-2 text-[14px] tabular-nums" id="refund-purchase-amount">
                   {money(picked.amount, ledger.currency)}
                   <Original entry={picked} />
@@ -648,13 +609,13 @@ export function EntryDialog({
             {!entry && (
               // Paid in another currency: typed in it, saved in the ledger's.
               <div className={row}>
-                <span className={name_}><CoinsIcon /> {t("Currency")}</span>
+                <span className={name_}><CoinsIcon /> {refund ? t("Paid back in") : t("Currency")}</span>
                 <ChoiceSelect
                   id="entry-currency"
                   value={cur}
                   choices={[ledger.currency, ...CURRENCIES.filter((c) => c !== ledger.currency)]}
                   onChange={setCur}
-                  label={t("Currency")}
+                  label={refund ? t("Paid back in") : t("Currency")}
                   className={cn("h-[34px] w-fit cursor-pointer px-2 text-left text-[14px]", box)}
                 />
               </div>
@@ -684,7 +645,10 @@ export function EntryDialog({
                         }}
                         className={cn("flex h-9 w-full items-center gap-3 rounded-[10px] px-2.5 text-left text-[13.5px]", on ? (part ? "bg-wash" : "bg-red-wash") : "hover:bg-wash")}
                       >
-                        <span className={cn("min-w-0 flex-1 truncate", on && !part && "font-medium text-red line-through decoration-1", part && "font-medium")}>{m.name}</span>
+                        <span className={cn("min-w-0 truncate", on && !part && "font-medium text-red line-through decoration-1", part && "font-medium")}>{m.name}</span>
+                        {/* A subscription's renewal: refunded in full, the renewal goes with it. */}
+                        <RenewalMark entry={m} />
+                        <span className="flex-1" />
                         <span className="text-[12.5px] text-ink-2 tabular-nums">{dateLabel(m.date, { month: "short", day: "numeric" })}</span>
                         {m.card && <span className="max-w-28 truncate text-[12.5px] text-ink-2">{m.card}</span>}
                         <span className={cn("text-right tabular-nums", on && !part && "text-red")}>
@@ -726,10 +690,10 @@ export function EntryDialog({
               {/* Changing an entry, Esc saves it; elsewhere it closes the form. */}
               {!entry && <kbd className={keyHint}>Esc</kbd>}
             </button>
-            <button type="submit" title="Shift+Enter" className={cn("btn", refund && picked && !partial && !locked && "danger")} disabled={!ready || busy || (refund && !matchesReady)}>
+            <button type="submit" title="Shift+Enter" className="btn" disabled={!ready || busy || (refund && !matchesReady)}>
               {busy && <Spinner className="size-3.5" />}
-              {refund ? (picked ? (partial ? t("Refund part") : locked ? t("Refund") : t("Delete purchase")) : t("Add refund")) : entry ? t("Save") : t("Add")}
-              <kbd className={cn(keyHint, refund && picked && !partial && !locked ? "" : "!bg-paper/15 !text-paper/75")} aria-label="Shift+Enter">⇧↵</kbd>
+              {refund ? (picked ? (partial ? t("Refund part") : picked.subscription?.latest ? t("Refund and cancel") : t("Refund")) : t("Add refund")) : entry ? t("Save") : t("Add")}
+              <kbd className={cn(keyHint, "!bg-paper/15 !text-paper/75")} aria-label="Shift+Enter">⇧↵</kbd>
             </button>
           </div>
           {!entry && added.length > 0 && (
@@ -791,7 +755,6 @@ export function EntryDialog({
           />
         )}
       </DialogContent>
-      {asking}
     </Dialog>
   )
 }

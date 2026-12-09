@@ -338,6 +338,15 @@ var migrations = []string{
 	CREATE INDEX deleted_entries_at ON deleted_entries(deleted_at);`,
 	// A renewal's note, such as why what it came to was put right.
 	`ALTER TABLE subscription_renewals ADD COLUMN note TEXT NOT NULL DEFAULT '';`,
+	// The renewal that went with a deleted entry (one refunded in full, or
+	// deleted, takes its renewal with it), as it was, to come back with it.
+	`ALTER TABLE deleted_entries ADD COLUMN renewal TEXT NOT NULL DEFAULT '';`,
+	// What was paid back of a renewal, in part: its amount (and its entry's)
+	// is what's left.
+	`ALTER TABLE subscription_renewals ADD COLUMN refunded INTEGER NOT NULL DEFAULT 0;`,
+	// An extra cost of a renewal, paid another way than it: a row of its
+	// own beside it (which renewal's), no renewal itself.
+	`ALTER TABLE subscription_renewals ADD COLUMN extra_of INTEGER;`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

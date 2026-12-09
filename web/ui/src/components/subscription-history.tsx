@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils"
 
 // A subscription's history, as an entry's: who added it and who changed
 // what, each renewal confirmed, skipped, taken back or put right, each renewal's entry
-// deleted, and its cancelling and resuming; through what, and when.
+// deleted, each extra cost, and its cancelling and resuming; through what, and when.
 
 const FIELDS: Record<string, () => string> = {
   name: () => t("Name"),
@@ -24,7 +24,7 @@ const FIELDS: Record<string, () => string> = {
   started_on: () => t("Started on"),
   in_ledger: () => t("Paid with"),
   note: () => t("Note"),
-  ended_on: () => t("Cancelled on"),
+  ended_on: () => t("Ends on"),
 }
 const DATES = new Set(["next_date", "started_on", "ended_on", "date", "due_date"])
 
@@ -39,8 +39,13 @@ function value(field: string, v: unknown, cur: string): string {
   return String(v)
 }
 
-/** Its history folded under the form: opened, it loads, and again when the subscription changes. */
-export function SubscriptionHistory({ sub }: { sub: Subscription }) {
+/**
+ * Its history folded under the form: opened, it loads, and again when the
+ * subscription changes (or stamp does). With due, one renewal's own: only
+ * what happened to the renewal due that day (confirmed, put right, part
+ * refunded, an extra cost added).
+ */
+export function SubscriptionHistory({ sub, due: only, stamp }: { sub: Subscription; due?: string; stamp?: string }) {
   const { ledger } = useApp()
   const [open, setOpen] = useState(false)
   const [events, setEvents] = useState<SubscriptionEvent[] | null>(null)
@@ -50,12 +55,12 @@ export function SubscriptionHistory({ sub }: { sub: Subscription }) {
     let live = true
     api
       .subscriptionHistory(sub.id)
-      .then((h) => live && setEvents(h))
+      .then((h) => live && setEvents(only ? h.filter((ev) => (ev.changes?.due_date?.[1] ?? ev.changes?.due_date?.[0]) === only) : h))
       .catch(() => live && setEvents([]))
     return () => {
       live = false
     }
-  }, [open, sub.id, sub.updated_at])
+  }, [open, sub.id, sub.updated_at, only, stamp])
 
   const cur = sub.currency
   const paid = (c: SubscriptionEvent["changes"]) => {
@@ -108,28 +113,46 @@ export function SubscriptionHistory({ sub }: { sub: Subscription }) {
             const v = (x: unknown) =>
               x === null || x === undefined || x === ""
                 ? "—"
-                : f === "paid"
+                : f === "paid" || f === "refunded" || f === "extra"
                   ? money(Number(x), ledger.currency)
                   : f === "date"
                     ? dateLabel(String(x))
                     : f === "paid_with"
                       ? x === "card" ? t("Card") : t("Balance")
                       : String(x)
-            const labels: Record<string, string> = { paid: t("Paid"), date: t("Paid on"), orig: t("In another currency"), note: t("Note"), paid_with: t("Paid with"), card: t("Card"), type: t("Type") }
+            const labels: Record<string, string> = { paid: t("Paid"), date: t("Paid on"), orig: t("In another currency"), note: t("Note"), paid_with: t("Paid with"), card: t("Card"), type: t("Type"), refunded: t("Refunded"), extra: t("Extra cost") }
             const label = labels[f] ?? f
             return `${label}: ${v(before)} → ${v(after)}`
           })
-        return { head: tParts("{who} changed the renewal due {date}", { who: who(ev), date: due }), lines }
+        const head = c.refunded
+          ? tParts("{who} refunded part of the renewal due {date}", { who: who(ev), date: due })
+          : c.extra
+            ? tParts("{who} added an extra cost to the renewal due {date}", { who: who(ev), date: due })
+            : tParts("{who} changed the renewal due {date}", { who: who(ev), date: due })
+        return { head, lines }
       }
       case "entry_deleted":
         return {
           head: c.refunded
             ? tParts("{who} refunded the entry of the renewal due {date} in full", { who: who(ev), date: due })
             : tParts("{who} deleted the entry of the renewal due {date}", { who: who(ev), date: due }),
-          lines: [paid(c), t("The renewal stays recorded as paid.")],
+          lines: [paid(c), c.gone ? t("The renewal went with it.") : t("The renewal stays recorded as paid.")],
         }
       case "entry_restored":
         return { head: tParts("{who} brought back the entry of the renewal due {date}", { who: who(ev), date: due }), lines: [paid(c)] }
+      case "extra_added":
+        // Paid another way than its renewal: an entry of its own.
+        return {
+          head: tParts("{who} added an extra cost to the renewal due {date}", { who: who(ev), date: due }),
+          lines: [paid(c), c.card ? `${t("Paid with")}: ${String(c.card[1])}` : c.paid_with ? `${t("Paid with")}: ${t("Balance")}` : null, c.note ? `${t("Note")}: ${String(c.note[1])}` : null],
+        }
+      case "extra_removed":
+        return {
+          head: c.refunded
+            ? tParts("{who} refunded an extra cost of the renewal due {date} in full", { who: who(ev), date: due })
+            : tParts("{who} removed an extra cost of the renewal due {date}", { who: who(ev), date: due }),
+          lines: [paid(c)],
+        }
       case "cancelled":
         return { head: tParts("{who} cancelled it", { who: who(ev) }), lines: changed([]) }
       case "resumed":
@@ -139,7 +162,7 @@ export function SubscriptionHistory({ sub }: { sub: Subscription }) {
     }
   }
 
-  const added = events?.some((e) => e.action === "created")
+  const added = !!only || events?.some((e) => e.action === "created")
   return (
     <div className="border-t border-rule px-5 pt-2.5 pb-3">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex items-center gap-1 rounded-md px-2 text-[12.5px] text-ink-2 hover:text-ink">

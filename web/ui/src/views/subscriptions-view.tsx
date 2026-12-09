@@ -1,14 +1,15 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react"
-import { ArrowUpDownIcon, BanIcon, StickyNoteIcon, CalendarClockIcon, CircleAlertIcon, DownloadIcon, EllipsisIcon, ListFilterIcon, CircleCheckIcon, PencilIcon, PlusIcon, RepeatIcon, Undo2Icon, WalletIcon } from "lucide-react"
+import { ArrowUpDownIcon, BanIcon, StickyNoteIcon, CalendarClockIcon, CalendarXIcon, CircleAlertIcon, DownloadIcon, EllipsisIcon, ListFilterIcon, CircleCheckIcon, CirclePlusIcon, PencilIcon, PlusIcon, RepeatIcon, RotateCcwIcon, Undo2Icon, WalletIcon } from "lucide-react"
 import { toast } from "sonner"
 
+import { useConfirm } from "@/components/confirm"
 import { FilterLine, isActive, passes, SortLine, ToolbarSearch, ToolbarToggle, type Filter } from "@/components/ledger-filters"
 import { MonthHeading } from "@/components/month-picker"
 import { Tag } from "@/components/option-select"
-import { RenewalEditDialog, SubscriptionDialog, SubscriptionPopup, type SubscriptionView } from "@/components/subscription-dialogs"
+import { askCancel, latestPaid, refundRenewal, RenewalEditDialog, RenewalExtraDialog, resumeSubscription, SubscriptionDialog, SubscriptionPopup, type SubscriptionView } from "@/components/subscription-dialogs"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Loading, Skeleton } from "@/components/ui/skeleton"
-import { api, currencySymbol, dateLabel, money, monthLabel, plainAmount, thisMonth, type LedgerOrder, type LedgerRenewal, type RenewalInput, type RenewalTable, type Subscription } from "@/lib/api"
+import { api, currencySymbol, dateLabel, money, monthLabel, plainAmount, thisMonth, today, type LedgerOrder, type LedgerRenewal, type RenewalInput, type RenewalTable, type Subscription } from "@/lib/api"
 import { t, tn } from "@/lib/i18n"
 import { Money, Original } from "@/lib/money"
 import { optionColor, useApp } from "@/lib/state"
@@ -27,15 +28,20 @@ import { AmountCell, DateCell, HeaderFigure } from "@/views/ledger-view"
 
 /**
  * A row: a renewal confirmed (or skipped), or one of the month's still to
- * happen (pending): waiting to be confirmed (due), or not come yet (upcoming).
+ * happen (pending): waiting to be confirmed (due), or not come yet
+ * (upcoming); or the day a subscription cancelled ends, or ended (ended):
+ * no renewal, but where it says so, and is resumed from.
  */
-type Row = LedgerRenewal & { pending?: "due" | "upcoming" }
+type Row = LedgerRenewal & { pending?: "due" | "upcoming" | "ended" }
 
 /** What became of a renewal: paid or skipped; or what's still to happen. */
 function status(r: Row): { icon: ComponentType<{ className?: string }>; text: string } {
   if (r.pending === "due") return { icon: CircleAlertIcon, text: t("To confirm") }
   if (r.pending === "upcoming") return { icon: CalendarClockIcon, text: t("Planned") }
+  if (r.pending === "ended") return { icon: CalendarXIcon, text: t("Cancelled") }
   if (r.skipped) return { icon: BanIcon, text: t("Skipped") }
+  // An extra cost of a renewal, paid another way than it: an entry of its own.
+  if (r.extra_of) return { icon: CirclePlusIcon, text: t("Extra") }
   // Paid: with a card, into the ledger, or from a balance (its payment method, which the ledger doesn't show).
   return { icon: CircleCheckIcon, text: t("Paid") }
 }
@@ -47,7 +53,8 @@ const byBalance = (r: Row) => !r.pending && !r.skipped && !r.entry_id
 
 /** month: the month shown (YYYY-MM). openId: a subscription to open as the page loads (#/subscriptions/{id}, from an entry's history). due: how many wait to be confirmed. */
 export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month: string; setMonth: (m: string) => void; openId?: number; due?: number }) {
-  const { ledger, canWrite, tableVersion, options, user, setUser, refund } = useApp()
+  const { ledger, canWrite, tableVersion, options, user, setUser, refund, bumpTable } = useApp()
+  const [ask, asking] = useConfirm()
   const currency = ledger.currency
   // Search, filters and the sort, as the ledger's (components/ledger-filters).
   const [query, setQuery] = useState("")
@@ -82,6 +89,8 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
   // The month's renewals still to happen: waiting to be confirmed, or not come yet.
   const [pending, setPending] = useState<Row[]>([])
   const [editing, setEditing] = useState<LedgerRenewal | null>(null)
+  // The paid renewal an extra cost is being added to.
+  const [extraFor, setExtraFor] = useState<LedgerRenewal | null>(null)
 
   // Each load counts: one answering after a later one (another month's, another ledger's) is dropped.
   const seq = useRef(0)
@@ -150,10 +159,14 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
       "amount-asc": (a, b) => amount(a) - amount(b) || a.id - b.id,
       name: (a, b) => a.name.localeCompare(b.name) || dayOf(a).localeCompare(dayOf(b)),
     }
-    return [...(table.renewals as Row[]), ...pending]
+    // Those cancelled that end (or ended) this month: a row on that day, in place of the renewal that won't come.
+    const ended: Row[] = (subs ?? [])
+      .filter((s) => s.ended_on?.slice(0, 7) === month)
+      .map((s) => ({ id: -(100000 + s.id), subscription_id: s.id, due_date: s.ended_on!, created_at: "", name: s.name, type: s.type, card: "", pending: "ended" }))
+    return [...(table.renewals as Row[]), ...pending, ...ended]
       .sort(by[order])
       .filter((r) => passes({ name: r.name, type: r.type, card: r.card, amount: amount(r), date: dayOf(r) }, filters) && (!q || [r.name, r.type, r.card].some((f) => matches(f, q))))
-  }, [table, pending, query, filters, order])
+  }, [table, pending, subs, month, query, filters, order])
   const filtered = !!query.trim() || activeFilters > 0
   const byDay = order === "date-asc" || order === "date-desc"
   // Those shown (the footer's), and the month's (the header's), as the ledger's.
@@ -189,9 +202,28 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
     }
   }
   const editable = (r: Row) => canWrite && !r.skipped && !r.pending
-
   // One still to come that its subscription renews for next: confirmed now (paid early, when not due yet).
-  const renewable = (r: Row) => canWrite && !!r.pending && subOf(r.subscription_id)?.next_date === r.due_date
+  const renewable = (r: Row) => canWrite && (r.pending === "due" || r.pending === "upcoming") && subOf(r.subscription_id)?.next_date === r.due_date
+  // The rows its subscription can be cancelled from: the one due or planned next. One paid for is cancelled
+  // by refunding its latest renewal (refunds); paid from a balance, with nothing to refund, from that row too.
+  const cancels = (r: Row) => {
+    const sub = subOf(r.subscription_id)
+    return canWrite && !!sub && !sub.ended_on && (r.pending ? renewable(r) : latestPaid(sub, r) && !r.entry_id)
+  }
+  // A paid one with its entry: what came back of it (part comes off it; all of the latest cancels its subscription).
+  const refunds = (r: Row) => editable(r) && !!r.entry_id
+  // And, cancelled, resumed from: the day it ends, and the latest paid.
+  const resumes = (r: Row) => {
+    const sub = subOf(r.subscription_id)
+    return canWrite && !!sub && !!sub.ended_on && (r.pending === "ended" || (!r.pending && latestPaid(sub, r)))
+  }
+  // Resumed as it was, when it would renew next is still to come; else from its form, which asks when.
+  const resume = (r: Row) => {
+    const sub = subOf(r.subscription_id)
+    if (!sub) return
+    if (sub.next_date >= today()) void resumeSubscription(sub, sub.next_date, bumpTable)
+    else setOpened({ sub, view: "edit" })
+  }
   const open = (r: Row, view?: SubscriptionView) => {
     const sub = subOf(r.subscription_id)
     if (sub) setOpened({ sub, view })
@@ -223,7 +255,7 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
       <span className="flex items-center gap-1">
         <span
           className={cn("flex min-w-0 items-center gap-1.5 text-[13px] text-ink-2", r.pending ? "h-6 rounded-full bg-wash px-2.5 text-[12.5px] font-medium" : "flex-1")}
-          title={t("Due {date}", { date: dateLabel(r.due_date) })}
+          title={r.pending === "ended" ? t(r.due_date > today() ? "Ends on {date}" : "Cancelled on {date}", { date: dateLabel(r.due_date) }) : t("Due {date}", { date: dateLabel(r.due_date) })}
         >
           <Icon aria-hidden="true" className="size-3.5 shrink-0 opacity-70" />
           <span className="truncate">
@@ -232,6 +264,41 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
           </span>
         </span>
         {r.pending && <span className="flex-1" />}
+        {/* Its subscription cancelled from its row, the same for one paid (the latest), due or planned (the next). */}
+        {cancels(r) && (
+          <button
+            type="button"
+            onClick={() => askCancel(ask, subOf(r.subscription_id)!, refund, bumpTable)}
+            className="pick grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-wash hover:text-red focus-visible:ring-2 focus-visible:ring-ink/25"
+            aria-label={t("Cancel subscription")}
+            title={t("Cancel subscription")}
+          >
+            <CalendarXIcon aria-hidden="true" className="size-3.5" />
+          </button>
+        )}
+        {refunds(r) && (
+          <button
+            type="button"
+            onClick={() => void refundRenewal(r, refund).catch((e) => toast.error((e as Error).message))}
+            className="pick grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-wash hover:text-ink focus-visible:ring-2 focus-visible:ring-ink/25"
+            aria-label={t("Refund")}
+            title={t("Refund")}
+          >
+            <Undo2Icon aria-hidden="true" className="size-3.5" />
+          </button>
+        )}
+        {/* Cancelled: resumed from the same place. */}
+        {!r.pending && resumes(r) && (
+          <button
+            type="button"
+            onClick={() => resume(r)}
+            className="pick grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-wash hover:text-ink focus-visible:ring-2 focus-visible:ring-ink/25"
+            aria-label={t("Resume")}
+            title={t("Resume")}
+          >
+            <RotateCcwIcon aria-hidden="true" className="size-3.5" />
+          </button>
+        )}
         {r.pending === "due" && renewable(r) && (
           <button type="button" onClick={() => open(r, "renew")} className="pill dark !h-7 shrink-0 !px-3 text-[12.5px]">
             {t("Confirm")}
@@ -243,13 +310,30 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
             {t("Renew")}
           </button>
         )}
+        {r.pending === "ended" && resumes(r) && (
+          <button type="button" onClick={() => resume(r)} className="pill !h-7 shrink-0 !px-3 text-[12.5px]">
+            {t("Resume")}
+          </button>
+        )}
+        {/* What it came to beyond itself, this cycle (calls past a plan's allowance): an extra cost. */}
+        {editable(r) && !r.extra_of && (
+          <button
+            type="button"
+            onClick={() => setExtraFor(r)}
+            className="pick grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-wash hover:text-ink focus-visible:ring-2 focus-visible:ring-ink/25"
+            aria-label={t("Extra cost")}
+            title={t("Extra cost")}
+          >
+            <PlusIcon aria-hidden="true" className="size-3.5" />
+          </button>
+        )}
         {editable(r) && (
           <button
             type="button"
             onClick={() => setEditing(r)}
             className="pick grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-wash hover:text-ink focus-visible:ring-2 focus-visible:ring-ink/25"
-            aria-label={t("Change renewal")}
-            title={t("Change renewal")}
+            aria-label={r.extra_of ? t("Change extra cost") : t("Change renewal")}
+            title={r.extra_of ? t("Change extra cost") : t("Change renewal")}
           >
             <PencilIcon aria-hidden="true" className="size-3.5" />
           </button>
@@ -263,13 +347,14 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
   const none = subs && subs.length === 0
   return (
     <div className="mx-auto w-full max-w-[1200px] px-4 pt-7 pb-16 sm:px-8 sm:pt-11">
+      {asking}
       {/* The month and its two figures, as the ledger's: one row on wide screens; the figures drop below on phones. */}
       <header className="flex flex-wrap items-center justify-between gap-x-8 gap-y-3">
         <MonthHeading month={month} onChange={setMonth} />
         <dl className="flex items-stretch gap-6">
           <HeaderFigure label={t("Total")}>{rows ? money(monthTotal, currency) : <Skeleton className="loading-in my-[3px] h-4 w-28" />}</HeaderFigure>
           <div aria-hidden="true" className="w-px bg-rule" />
-          <HeaderFigure label={t("Renewals")}>{rows ? monthPaid.length : <Skeleton className="loading-in my-[3px] h-4 w-10" />}</HeaderFigure>
+          <HeaderFigure label={t("Renewals")}>{rows ? monthPaid.filter((r) => !r.extra_of).length : <Skeleton className="loading-in my-[3px] h-4 w-10" />}</HeaderFigure>
         </dl>
       </header>
 
@@ -411,6 +496,15 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
                       <td>
                         {r.skipped || r.amount == null ? (
                           <span className="block px-3 text-right">—</span>
+                        ) : r.refunded ? (
+                          // Part paid back: what's left, and what it was before, struck through.
+                          <span
+                            className={cn("flex items-baseline justify-end gap-2 tabular-nums", canWrite ? "px-2" : "px-3")}
+                            title={t("{amount} refunded", { amount: money(r.refunded, currency) })}
+                          >
+                            <s className="text-[12px] text-muted-foreground">{plainAmount(r.amount + r.refunded)}</s>
+                            {plainAmount(r.amount)}
+                          </span>
                         ) : editable(r) ? (
                           r.orig_currency ? (
                             <span className="flex items-center justify-end">
@@ -455,7 +549,7 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
                 <tfoot>
                   <tr className="border-t border-rule">
                     <td colSpan={2} className="h-11 px-3 text-[13px] text-ink-2">
-                      {count(paid.length)}
+                      {count(paid.filter((r) => !r.extra_of).length)}
                       {toCome > 0 && <span className="text-muted-foreground"> · {t("{amount} to come", { amount: money(toCome, currency) })}</span>}
                     </td>
                     <td className="px-3 text-right text-[14px] font-semibold tabular-nums">{money(total, currency)}</td>
@@ -510,7 +604,7 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
                     {!r.skipped && r.amount != null && (
                       <span className="grid justify-items-end">
                         <span className="text-[15px] tabular-nums">{money(r.amount, currency)}</span>
-                        <Original entry={r} />
+                        {r.refunded ? <s className="text-[12px] text-muted-foreground tabular-nums">{money(r.amount + r.refunded, currency)}</s> : <Original entry={r} />}
                       </span>
                     )}
                   </button>
@@ -520,7 +614,7 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
             {rows && rows.length > 0 && (
               <div className="flex items-baseline justify-between py-3 text-[13px] text-ink-2">
                 <span>
-                  {count(paid.length)}
+                  {count(paid.filter((r) => !r.extra_of).length)}
                   {toCome > 0 && <span className="text-muted-foreground"> · {t("{amount} to come", { amount: money(toCome, currency) })}</span>}
                 </span>
                 <Money value={total} currency={currency} className="text-[17px] font-semibold text-ink" />
@@ -532,7 +626,17 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
 
       <SubscriptionDialog open={adding} onClose={() => setAdding(false)} onSaved={load} />
       <SubscriptionPopup sub={opened?.sub ?? null} view={opened?.view} onClose={() => setOpened(null)} onDone={load} />
-      <RenewalEditDialog renewal={editing} sub={editing ? subOf(editing.subscription_id) : undefined} onClose={() => setEditing(null)} onSaved={replace} />
+      <RenewalExtraDialog renewal={extraFor} onClose={() => setExtraFor(null)} />
+      <RenewalEditDialog
+        renewal={editing}
+        sub={editing ? subOf(editing.subscription_id) : undefined}
+        onClose={() => setEditing(null)}
+        onSaved={replace}
+        onExtra={(r) => {
+          setEditing(null)
+          setExtraFor(r)
+        }}
+      />
     </div>
   )
 }

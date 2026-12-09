@@ -135,7 +135,7 @@ const entryCols = `id, name, type, amount, date, card, created_at, updated_at, o
 	COALESCE((SELECT r.subscription_id FROM subscription_renewals r WHERE r.entry_id = entries.id LIMIT 1), 0),
 	COALESCE((SELECT sb.name FROM subscription_renewals r JOIN subscriptions sb ON sb.id = r.subscription_id WHERE r.entry_id = entries.id LIMIT 1), ''),
 	COALESCE((SELECT r.id FROM subscription_renewals r WHERE r.entry_id = entries.id LIMIT 1), 0),
-	COALESCE((SELECT r.id = (SELECT MAX(l.id) FROM subscription_renewals l WHERE l.subscription_id = r.subscription_id)
+	COALESCE((SELECT r.id = (SELECT MAX(l.id) FROM subscription_renewals l WHERE l.subscription_id = r.subscription_id AND l.extra_of IS NULL)
 		FROM subscription_renewals r WHERE r.entry_id = entries.id LIMIT 1), 0)`
 
 func scanEntry(row interface{ Scan(...any) error }) (*Entry, error) {
@@ -405,7 +405,7 @@ func (s *Store) DeleteEntries(ctx context.Context, ledgerID int64, ids []int64) 
 		return 0, err
 	}
 	defer tx.Rollback()
-	n, err := s.deleteEntries(ctx, tx, ledgerID, ids, EntryDeleted)
+	n, err := s.deleteEntries(ctx, tx, ledgerID, ids, EntryDeleted, true)
 	if err != nil {
 		return 0, err
 	}

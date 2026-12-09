@@ -46,7 +46,7 @@ type priceStep struct {
 func (s *Store) priceSteps(ctx context.Context, ledgerID int64) (map[int64][]priceStep, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT r.subscription_id, CASE WHEN r.skipped THEN r.due_date ELSE r.date END, r.prev_amount
 		FROM subscription_renewals r JOIN subscriptions s ON s.id = r.subscription_id
-		WHERE s.ledger_id = ? ORDER BY r.subscription_id, r.id`, ledgerID)
+		WHERE s.ledger_id = ? AND r.extra_of IS NULL ORDER BY r.subscription_id, r.id`, ledgerID)
 	if err != nil {
 		return nil, err
 	}

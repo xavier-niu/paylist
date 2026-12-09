@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -248,6 +249,27 @@ func TestMCPSubscriptions(t *testing.T) {
 	if rt, _ = callTool[renewalTable](t, s, "list_renewals", map[string]any{"subscription": nf}); *rt.Renewals[0].Amount != 68 {
 		t.Errorf("the renewal after its entry changed: %+v", rt.Renewals[0])
 	}
+	// An extra cost of Netflix's renewal. Paid as it was: onto it and its entry, the subscription's amount as it is.
+	r, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": nf, "action": "extra", "amount": 12, "note": "Extra screen"})
+	if msg != "" || r.Renewal.ID != nfRenewal || *r.Renewal.Amount != 80 || r.Renewal.Note != "Extra screen" || r.Subscription.Amount != 68 {
+		t.Fatalf("extra, onto the renewal: %s %+v %+v", msg, r.Renewal, r.Subscription)
+	}
+	// Paid another way: an entry of its own, an extra of that renewal; then removed, by its id.
+	r, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": nf, "action": "extra", "renewal_id": nfRenewal, "amount": 5, "card": "Other card", "date": "2026-11-21"})
+	if msg != "" || r.Renewal.ID == nfRenewal || r.Renewal.ExtraOf == nil || *r.Renewal.ExtraOf != nfRenewal || *r.Renewal.Amount != 5 || r.Renewal.EntryID == nil || r.Renewal.Date != "2026-11-21" || r.Subscription.Renewals != 1 {
+		t.Fatalf("extra, of its own: %s %+v %+v", msg, r.Renewal, r.Subscription)
+	}
+	if h, _ := callTool[mcpHistoryOut](t, s, "get_history", map[string]any{"subscription": nf}); h.Events[len(h.Events)-1].Action != "extra_added" {
+		t.Errorf("history after an extra: %+v", h.Events[len(h.Events)-1])
+	}
+	if u, msg := callTool[renewed](t, s, "renew_subscription", map[string]any{"id": nf, "action": "undo", "renewal_id": r.Renewal.ID}); msg != "" || u.Subscription.Renewals != 1 || u.Subscription.Paid != 80 || u.Subscription.NextDate != "2026-11-30" {
+		t.Fatalf("an extra removed: %s %+v", msg, u.Subscription)
+	}
+	if _, msg := callTool[renewed](t, s, "renew_subscription", map[string]any{"id": nf, "action": "extra"}); !strings.Contains(msg, "amount") {
+		t.Errorf("extra without an amount: %q", msg)
+	}
+	// Back as it was: 68, no note.
+	callTool[renewed](t, s, "renew_subscription", map[string]any{"id": nf, "action": "change", "renewal_id": nfRenewal, "amount": 68, "note": ""})
 	// Spotify's was 9 USD: at Nov 20's rate, 60.10, the 9 USD kept.
 	r, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": sp, "action": "change", "renewal_id": list.Renewals[0].ID, "amount": 9})
 	if msg != "" || *r.Renewal.Amount != 60.1 || *r.Renewal.OrigAmount != 9 || r.Renewal.OrigCurrency != "USD" {
@@ -323,11 +345,18 @@ func TestMCPSubscriptions(t *testing.T) {
 	if m, msg := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "update", "id": nf, "every": 3}); msg != "" || m.Subscription.Every != 3 || m.Subscription.Following != "2027-04-30" {
 		t.Errorf("update: %s %+v", msg, m)
 	}
-	// Cancelled without a date: at the end of the cycle paid for, the day it would renew next; not due, and no longer counted.
-	if m, msg := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "cancel", "id": nf}); msg != "" || m.Subscription.EndedOn != "2027-01-31" || m.Subscription.Due {
-		t.Errorf("cancel at the cycle's end: %s %+v", msg, m)
+	// Cancelled without a date. Waiting to be confirmed: not renewed, it ended the day it was due.
+	callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "update", "id": nf, "next_date": "2026-11-30"})
+	if m, msg := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "cancel", "id": nf}); msg != "" || m.Subscription.EndedOn != "2026-11-30" || m.Subscription.Due {
+		t.Errorf("cancel when due: %s %+v", msg, m)
 	}
-	callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "resume", "id": nf, "next_date": "2027-01-31"})
+	// Not due yet: it ends now, not when it would have renewed.
+	far := time.Now().AddDate(1, 0, 0).Format("2006-01-02")
+	callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "resume", "id": nf, "next_date": far})
+	if m, msg := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "cancel", "id": nf}); msg != "" || m.Subscription.EndedOn == "" || m.Subscription.EndedOn >= far {
+		t.Errorf("cancel before it's due: %s %+v", msg, m)
+	}
+	callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "resume", "id": nf, "next_date": far})
 	if m, msg := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "delete", "id": nf}); msg != "" || !m.Deleted {
 		t.Errorf("delete: %s %+v", msg, m)
 	}
@@ -366,5 +395,22 @@ func TestMCPSubscriptions(t *testing.T) {
 	}
 	if out, msg := callTool[mcpSubsOut](t, s, "list_subscriptions", map[string]any{}); msg != "" || len(out.Subscriptions) == 0 {
 		t.Errorf("list after turning on: %s %d", msg, len(out.Subscriptions))
+	}
+	// All of a subscription's latest renewal refunded: it's cancelled with it; the entry restored, it runs again.
+	pp, _ := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "create", "name": "Paper", "amount": 12, "next_date": "2026-11-01", "card": "Visa"})
+	paid, msg := callTool[renewed](t, s, "renew_subscription", map[string]any{"id": pp.Subscription.ID})
+	if msg != "" || paid.Renewal.EntryID == nil {
+		t.Fatalf("Paper confirmed: %s %+v", msg, paid)
+	}
+	ref, msg := callTool[store.RefundResult](t, s, "refund", map[string]any{"id": *paid.Renewal.EntryID})
+	if msg != "" || ref.Refunded == nil || ref.Cancelled == nil || ref.Cancelled.ID != pp.Subscription.ID || ref.Cancelled.EndedOn == "" {
+		t.Fatalf("refunded in full: %s %+v", msg, ref)
+	}
+	if _, msg := callTool[mcpDeleteOut](t, s, "delete_entries", map[string]any{"ids": []int64{*paid.Renewal.EntryID}, "restore": true}); msg != "" {
+		t.Fatalf("restore: %s", msg)
+	}
+	got, _ := callTool[subscriptionList](t, s, "list_subscriptions", map[string]any{})
+	if i := slices.IndexFunc(got.Subscriptions, func(x subscriptionOut) bool { return x.ID == pp.Subscription.ID }); i < 0 || got.Subscriptions[i].EndedOn != "" || got.Subscriptions[i].Renewals != 1 {
+		t.Errorf("after the refund was taken back: %+v", got.Subscriptions)
 	}
 }
