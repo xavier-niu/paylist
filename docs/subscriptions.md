@@ -1,0 +1,85 @@
+# Subscriptions
+
+What you pay for again and again: streaming, cloud storage, the gym, a domain.
+
+## Renewing
+
+- Each renews every so many days, weeks, months or years. A monthly one renews on the same day each month, and in a shorter month on its last day: one on the 31st renews on Feb 28, then Mar 31.
+- Add one by the day it started, and Paylist estimates when it renews next from that and how often it renews; or give that date exactly. The day it started is shown as *Since Mar 2021*.
+- **Nothing is recorded by itself.** When a renewal's day comes, it waits to be confirmed, filled in with the day it was due and its amount. Change them to what was actually charged (a day late, a new price), or skip it. The amount paid becomes what it costs from then on; the next renewal date can be changed too. Undo takes back the latest renewal.
+- **Paid early?** Confirm it on *Renew*: the next one still counts from the day it was due (due Nov 20, paid Nov 18: next Dec 20).
+- **Another currency**: a renewal is converted at its day's rate, as an entry is.
+- A click on a subscription, in the list, the timeline or the calendar, opens it with *Renew* and *Edit* side by side: *Renew* first when it's due or renews within two weeks, *Edit* first otherwise.
+
+## Paid from a balance
+
+Pick *Balance* at the end of *Paid with*'s cards for a subscription paid from an app store's or a wallet's balance (or for one renewal, when confirming or changing it). Its top-up is in Spending already, so a renewal adds no entry, but is still counted on the subscription. The Subscriptions page shows it; Spending doesn't.
+
+## Cancelling
+
+- The same from everywhere: *Cancel subscription* in its forms, or on its pending row on the Subscriptions page.
+- **Nothing is cancelled ahead.** One you won't renew is cancelled when its renewal comes to be confirmed, instead of confirming it: it ends on the day it was due.
+- Cancelled before then, it ends today, and the refund form opens on its last renewal.
+- **One already paid for is cancelled by its refund**: *Refund* on its latest paid renewal, all of it back.
+- Undo resumes it as it was. Once cancelled, the Subscriptions page shows it on the day it ended, as *Cancelled*, with *Resume* there, on its latest paid renewal, and in its forms.
+
+## Refunds
+
+Every paid renewal has *Refund*, on its row and in *Change renewal*.
+
+- **Paid with a card**: its entry is an ordinary entry named after the subscription (marked ↻ in Spending, its history linking to the subscription). *Refund* (or R in Spending, picking that entry) takes the refund off the entry and off its renewal, whose row shows what's left beside what it was, struck through.
+- **Paid from a balance**: it has no entry, so the refund goes back to the balance and Spending is left alone. Part comes off the renewal, as above.
+- **All of it back** removes the renewal (with its entry, if any): it wasn't charged after all. When it was the latest, the subscription is cancelled with it; the button reads *Refund and cancel*.
+- Deleting a renewal's entry in Spending removes the renewal the same way, without asking.
+- Undo brings back both, as they were, and resumes the subscription if the refund cancelled it.
+
+## Extra costs
+
+A phone plan's calls past its allowance, say: press **+** (*Extra cost*) on the paid renewal's row, or in *Change renewal*.
+
+- It's in the renewal's currency unless you pick another.
+- Paid the same way and in the same currency, it's added onto the renewal and its entry.
+- Otherwise it's a row of its own on its day, listed with the renewals as *Extra*, with its own entry (none from a balance). It isn't counted as a renewal. *Remove* in its form deletes it; undoing its renewal deletes it too.
+- The next renewal isn't affected: the subscription's amount, and when it renews next, stay as they are. A price that changed is set when that renewal is confirmed.
+
+## Putting a renewal right
+
+Charged wrongly, even a year ago? Go to that month on the Subscriptions page and change its amount or date right in the row, or open it (✎) to change:
+
+- what it was in another currency;
+- what it was paid with: a card, which adds its entry, or the balance, which deletes it;
+- a note on why, shown beside its name;
+- whether its next renewals cost the same (only this one, or this and the next).
+
+Its entry in Spending changes with it, and the subscription's history records it. Changing a renewal's entry in Spending changes the renewal too.
+
+## History
+
+Each subscription keeps one, as an entry does: who added it, who changed what, each renewal confirmed, skipped, changed, refunded or taken back, its extra costs, and its cancelling and resuming. *Change renewal* shows the part of it about that one renewal.
+
+## Overview → Subscriptions
+
+- Those waiting to be confirmed first; then the others by when they renew next, or their renewals, paid and to come, along a timeline of days around today, or as a calendar of each month up to a year ahead.
+- In one card: what each one comes to a month and its share; what the renewals cost in each of the last 12 months against their average; what they come to a month and a year; and this month's so far beside what it's expected to come to once the rest renew.
+- A card floating over the top of the Spending, Agent and Settings pages shows those waiting to be confirmed (fold it to see under it; on Spending it starts folded, as their count). The Subscriptions tab and the sidebar count them.
+
+## The Subscriptions page
+
+A month's renewals, as Spending lists a month's entries (‹ › or the month's name for another):
+
+- which subscription, its type, what it came to (and in another currency), when it was paid, what it was paid with, and whether it was paid, skipped or an extra cost, with the month's total;
+- the month's renewals still to come: *Planned* (with *Renew* on each subscription's next one, to pay it early) or *To confirm* (with *Confirm*, once their day has come), and what they'll come to;
+- Spending's toolbar: filter, sort (with its own default), search, export the month as CSV, refund, and add a new subscription.
+
+## Reminders and turning them off
+
+- In **Ledger settings → Subscriptions**, turn on *Send a notification for subscriptions renewing* to be sent, through your channels, what renews in 3 days (or on the day, or 1, 2 or 7 days ahead), and what's still to confirm.
+- A ledger's owner turns subscriptions off there, for everyone who has that ledger: its page and reminders go away and the agent tools refuse it. What it had is kept for when they're turned on again.
+
+## How it's stored
+
+- `subscriptions`: one row each, with its amount and currency, how often it renews (`every`, `unit`, `anchor`), `next_date`, and `ended_on` when cancelled.
+- `subscription_renewals`: one row per renewal confirmed or skipped, with what was paid, `entry_id` (none when paid from a balance), `refunded` (paid back in part; `amount` is what's left), and `prev_amount`/`prev_anchor`, so undo can restore the subscription. An extra cost of its own has `extra_of` set to its renewal's id; extras are left out of counts, `last_paid`, undo and price changes.
+- `subscription_events`: the history.
+- `deleted_entries`: an entry deleted or refunded in full, kept 30 days with its history and, in `renewal`, the renewal it took with it (and the `ended_on` its refund set), so Undo brings back all of it.
+- `deleted_renewals`: the same for a renewal paid from a balance and refunded in full, which has no entry to come back with.

@@ -13,9 +13,15 @@ For each change, check and update:
 - **The tools** in `internal/server/mcp.go`: a new tool, or a new argument or action on an existing one. Reads return the same data the app shows (new fields on an entry or a statistic come through the tool's output).
 - **The words agents read**: the tool's `Description` and its arguments' `jsonschema` notes, and `mcpInstructions` at the top of `mcp.go`, which says which tool does what.
 - **The tests**: `internal/server/mcp_test.go` calls each ability over a real MCP connection, and `TestMCP` in `server_test.go` counts the tools.
-- **The README**'s MCP table.
+- **The tool table** in `docs/mcp.md`.
 
 Left to the app on purpose: account settings (password, display name, theme, language), AI model keys, agent tokens, and the admin's management of the server's accounts. Everything about ledgers, entries, types, cards, refunds, history and statistics belongs in MCP.
+
+### 2. The README is for users; details go in `docs/`
+
+`README.md` says what Paylist does and how to run it, in short, plain words a user reads at a glance. Don't write implementation details, edge cases or step-by-step behaviour there: they go in `docs/`, one file per area (`overview.md`, `spending.md`, `ledgers.md`, `subscriptions.md`, `agent.md`, `reports.md`, `mcp.md`, `development.md`).
+
+When a feature changes, update its file in `docs/`. Touch the README only when what Paylist offers, or how to run it, changes.
 
 ## Working here
 
