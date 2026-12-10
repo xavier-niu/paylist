@@ -108,7 +108,7 @@ export function HeaderFigure({ label, title, children }: { label: string; title?
   )
 }
 
-/** The ledger for one month; the month lives in the address (#/ledger/2026-11). */
+/** Spending: the ledger's entries for one month; the month lives in the address (#/spending/2026-11). */
 export function LedgerView({ month, setMonth, typeParam = "" }: { month: string; setMonth: (m: string) => void; typeParam?: string }) {
   const { user, setUser, options, reloadOptions, tableVersion, quickAdd, editEntry, refund, ledger, canWrite, bumpTable } = useApp()
   const currency = ledger.currency

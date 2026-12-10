@@ -32,7 +32,7 @@ import { LedgerView } from "@/views/ledger-view"
 import { SubscriptionsView } from "@/views/subscriptions-view"
 import { setLanguage, t, tn, useLang } from "@/lib/i18n"
 
-type Route = "overview" | "ledger" | "subscriptions" | "agent" | "settings"
+type Route = "overview" | "spending" | "subscriptions" | "agent" | "settings"
 
 const SIDEBAR_KEY = "paylist-sidebar"
 
@@ -43,7 +43,7 @@ const TOP_TYPES = 5
 
 const NAV: { route: Route; label: () => string; icon: LucideIcon }[] = [
   { route: "overview", label: () => t("Overview"), icon: LayoutDashboardIcon },
-  { route: "ledger", label: () => t("Ledger"), icon: NotebookTextIcon },
+  { route: "spending", label: () => t("Spending"), icon: NotebookTextIcon },
   { route: "subscriptions", label: () => t("Subscriptions"), icon: RepeatIcon },
   { route: "agent", label: () => t("Agent"), icon: BotIcon },
 ]
@@ -55,9 +55,9 @@ if (/^#\/agent\/./.test(location.hash)) history.replaceState(null, "", "#/agent"
 
 function readRoute(): { route: Route; arg: string; arg2: string } {
   const [, route = "", arg = "", arg2 = ""] = location.hash.split("/")
-  const known = ["overview", "ledger", "subscriptions", "agent", "settings"]
-  // Old addresses still work: #/table/… was the ledger, #/stats the overview.
-  const r = ({ table: "ledger", stats: "overview" } as Record<string, string>)[route] ?? route
+  const known = ["overview", "spending", "subscriptions", "agent", "settings"]
+  // Old addresses still work: #/ledger/… and #/table/… were Spending, #/stats the overview.
+  const r = ({ ledger: "spending", table: "spending", stats: "overview" } as Record<string, string>)[route] ?? route
   // The overview is the start page.
   return { route: (known.includes(r) ? r : "overview") as Route, arg: decodeURIComponent(arg), arg2: decodeURIComponent(arg2) }
 }
@@ -166,7 +166,7 @@ export function App() {
     return () => clearTimeout(id)
   }, [])
 
-  // N opens a new entry and R a refund, both on the ledger, unless typing somewhere (or only viewing the ledger).
+  // N opens a new entry and R a refund, both on Spending, unless typing somewhere (or only viewing the ledger).
   const canWriteRef = useRef(true)
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
@@ -175,8 +175,8 @@ export function App() {
       if ((key !== "n" && key !== "r") || e.metaKey || e.ctrlKey || e.altKey || !canWriteRef.current) return
       if (t.closest("input, textarea, select, [contenteditable], [role=dialog]")) return
       e.preventDefault()
-      // Both open over the ledger, where what they change shows up.
-      if (readRoute().route !== "ledger") location.hash = "#/ledger"
+      // Both open over Spending, where what they change shows up.
+      if (readRoute().route !== "spending") location.hash = "#/spending"
       if (key === "n") setForm({ open: true })
       else {
         // R: a refund of nothing in particular.
@@ -332,12 +332,12 @@ export function App() {
   const go = () => setMenuOpen(false)
   // The Subscriptions page's month, as the ledger's: #/subscriptions/2026-11 (#/subscriptions/{id} opens one).
   const subsMonth = /^\d{4}-\d{2}$/.test(loc.arg) && loc.route === "subscriptions" && loc.arg <= thisMonth() ? loc.arg : thisMonth()
-  const ledgerMonth = /^\d{4}-\d{2}$/.test(loc.arg) && loc.route === "ledger" && loc.arg <= thisMonth() ? loc.arg : thisMonth()
+  const ledgerMonth = /^\d{4}-\d{2}$/.test(loc.arg) && loc.route === "spending" && loc.arg <= thisMonth() ? loc.arg : thisMonth()
   // The latest few months, plus the one open in the ledger if it's further back.
   // The largest few, and the one open (picked from it) when it's further down.
-  const typeOpen = (name: string) => loc.route === "ledger" && ledgerMonth === thisMonth() && loc.arg2 === name && !!name
+  const typeOpen = (name: string) => loc.route === "spending" && ledgerMonth === thisMonth() && loc.arg2 === name && !!name
   const shownTypes = allTypes ? byType : byType.filter((g, i) => i < TOP_TYPES || typeOpen(g.name))
-  const shownMonths = allMonths ? months : months.filter((m, i) => i < RECENT_MONTHS || (loc.route === "ledger" && m.month === ledgerMonth))
+  const shownMonths = allMonths ? months : months.filter((m, i) => i < RECENT_MONTHS || (loc.route === "spending" && m.month === ledgerMonth))
   const sidebar = (
     <div className="flex h-full flex-col px-2.5 pt-3 pb-3">
       <div className="flex items-center gap-1">
@@ -412,12 +412,12 @@ export function App() {
             </div>
             <ul className="grid gap-0.5">
               {shownTypes.map((g) => {
-                const href = `#/ledger/${thisMonth()}/${encodeURIComponent(g.name)}`
+                const href = `#/spending/${thisMonth()}/${encodeURIComponent(g.name)}`
                 const current = typeOpen(g.name)
                 return (
                   <li key={g.name || "(none)"}>
                     <a
-                      href={g.name ? href : `#/ledger/${thisMonth()}`}
+                      href={g.name ? href : `#/spending/${thisMonth()}`}
                       onClick={go}
                       aria-current={current ? "page" : undefined}
                       className="flex h-8 items-center gap-2 rounded-[10px] px-2.5 text-[13.5px] hover:bg-wash aria-[current=page]:bg-fill aria-[current=page]:font-medium"
@@ -448,9 +448,9 @@ export function App() {
               {shownMonths.map((m) => (
                 <li key={m.month}>
                   <a
-                    href={`#/ledger/${m.month}`}
+                    href={`#/spending/${m.month}`}
                     onClick={go}
-                    aria-current={loc.route === "ledger" && ledgerMonth === m.month ? "page" : undefined}
+                    aria-current={loc.route === "spending" && ledgerMonth === m.month ? "page" : undefined}
                     className="flex h-8 items-center gap-2 rounded-[10px] px-2.5 text-[13.5px] hover:bg-wash aria-[current=page]:bg-fill aria-[current=page]:font-medium"
                     title={`${monthLabel(m.month)}: ${tn(m.count, "{n} entry", "{n} entries")}`}
                   >
@@ -525,9 +525,9 @@ export function App() {
             <Wordmark />
           </header>
           {/* Over every page but Overview (its Subscriptions tab lists them, its name counts them) and Subscriptions (which links there): the card would cover their tabs and pickers. */}
-          {loc.route !== "overview" && loc.route !== "subscriptions" && dueSubs.length > 0 && <RenewalBar key={loc.route} due={dueSubs} startFolded={loc.route === "ledger"} />}
+          {loc.route !== "overview" && loc.route !== "subscriptions" && dueSubs.length > 0 && <RenewalBar key={loc.route} due={dueSubs} startFolded={loc.route === "spending"} />}
           <main className="flex min-h-0 flex-1 flex-col">
-            {loc.route === "ledger" && <LedgerView month={ledgerMonth} typeParam={loc.arg2} setMonth={(m) => (location.hash = `#/ledger/${m}`)} />}
+            {loc.route === "spending" && <LedgerView month={ledgerMonth} typeParam={loc.arg2} setMonth={(m) => (location.hash = `#/spending/${m}`)} />}
             {loc.route === "overview" && <OverviewView subsOn={subsOn} due={dueSubs.length} tab={loc.arg === "subscriptions" ? "subscriptions" : "spending"} />}
             {loc.route === "subscriptions" && (subsOn ? <SubscriptionsView month={subsMonth} setMonth={(m) => (location.hash = `#/subscriptions/${m}`)} openId={/^\d+$/.test(loc.arg) ? Number(loc.arg) : undefined} due={dueSubs.length} /> : <SubscriptionsOff owner={ledger.role === "owner"} onOpenSettings={() => setLedgerSettings(ledger.id)} />)}
             {loc.route === "agent" && <AgentView chatId={loc.arg} />}

@@ -2,7 +2,6 @@
 // English text exactly as passed to t(); {name} placeholders stay as they are.
 export const ZH: Record<string, string> = {
   // Pages and the sidebar
-  "Ledger": "账本",
   "Overview": "概览",
   "Agent": "助手",
   "Settings": "设置",
@@ -573,7 +572,7 @@ export const ZH: Record<string, string> = {
   "Ends {date}": "{date} 结束",
   "Ends on {date}": "{date} 结束",
   "Renew early": "提前续订",
-  "Not shown in the ledger.": "不在账本中显示。",
+  "Not shown in Spending.": "不在支出中显示。",
   "Paid · Balance": "已支付 · 余额",
   "Next renewals": "之后的续订",
   "Only this one": "仅这一次",
@@ -697,7 +696,7 @@ export const ZH: Record<string, string> = {
   "{amount}/mo": "{amount}/月",
   "{n} running": "{n} 个进行中",
   "No subscriptions yet": "还没有订阅",
-  "Add what you pay for again and again. When one renews, Paylist asks you to confirm what was actually paid, and adds it to the ledger, unless it was paid from a balance.": "添加需要定期付费的项目。每次续订时，Paylist 会请你确认实际支付的金额，再记入账本（用余额支付的除外）。",
+  "Add what you pay for again and again. When one renews, Paylist asks you to confirm what was actually paid, and adds it to Spending, unless it was paid from a balance.": "添加需要定期付费的项目。每次续订时，Paylist 会请你确认实际支付的金额，再记入支出（用余额支付的除外）。",
   "What the running ones come to a month; another currency at today's rate.": "进行中的订阅每月合计；其他货币按今天的汇率换算。",
   "To confirm": "待确认",
   "Left out: no exchange rate for {currencies}.": "未计入：没有 {currencies} 的汇率。",

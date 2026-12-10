@@ -450,7 +450,7 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
           <RepeatIcon aria-hidden="true" className="size-7 text-ink-2" />
           <h2 className="text-[16px] font-semibold text-balance">{t("No subscriptions yet")}</h2>
           <p className="max-w-[440px] text-[13.5px] text-pretty text-ink-2">
-            {t("Add what you pay for again and again. When one renews, Paylist asks you to confirm what was actually paid, and adds it to the ledger, unless it was paid from a balance.")}
+            {t("Add what you pay for again and again. When one renews, Paylist asks you to confirm what was actually paid, and adds it to Spending, unless it was paid from a balance.")}
           </p>
           {canWrite && (
             <button type="button" className="btn mt-2" onClick={() => setAdding(true)}>
@@ -533,7 +533,7 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
                       </td>
                       <td className="px-3">
                         {byBalance(r) ? (
-                          <span className="flex items-center gap-1.5 text-ink-2" title={t("Not shown in the ledger.")}>
+                          <span className="flex items-center gap-1.5 text-ink-2" title={t("Not shown in Spending.")}>
                             <WalletIcon aria-hidden="true" className="size-3.5 shrink-0 opacity-70" />
                             {t("Balance")}
                           </span>
