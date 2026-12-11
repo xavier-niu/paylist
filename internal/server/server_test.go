@@ -809,3 +809,27 @@ func TestSubscriptionFirstPaymentAPI(t *testing.T) {
 		t.Errorf("with next_date: %+v", other)
 	}
 }
+
+// OpenRouter's routing is kept with the model: a sort it knows, providers
+// by slug (each once); routing that says nothing, none.
+func TestModelRouting(t *testing.T) {
+	e := newEnv(t)
+	c := e.signIn(t, "route@example.com")
+	put := func(routing any) *http.Response {
+		return e.do(t, c, "PUT", "/api/me/model", map[string]any{"preset": "openrouter", "kind": "openai", "base_url": "https://openrouter.ai/api/v1", "model": "deepseek/deepseek-chat", "routing": routing})
+	}
+	ms := decodeJSON[store.ModelSettings](t, put(map[string]any{"sort": "Price", "order": []string{" DeepInfra ", "deepinfra", "novita"}, "ignore": []string{""}}))
+	if r := ms.Providers["openrouter"].Routing; r == nil || r.Sort != "price" || len(r.Order) != 2 || r.Order[0] != "deepinfra" || len(r.Ignore) != 0 {
+		t.Fatalf("routing: %+v", r)
+	}
+	if code := status(t, put(map[string]any{"sort": "cheapest"})); code != 400 {
+		t.Errorf("an unknown sort: %d", code)
+	}
+	if code := status(t, put(map[string]any{"order": []string{"deep infra"}})); code != 400 {
+		t.Errorf("not a slug: %d", code)
+	}
+	ms = decodeJSON[store.ModelSettings](t, put(map[string]any{"sort": ""}))
+	if r := ms.Providers["openrouter"].Routing; r != nil {
+		t.Errorf("routing that says nothing: %+v", r)
+	}
+}

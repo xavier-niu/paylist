@@ -64,15 +64,23 @@ function ModelSection() {
   const saved = model.providers[preset]
   const [baseURL, setBaseURL] = useState(saved?.base_url ?? p.base_url)
   const [name, setName] = useState(saved?.model ?? p.model)
+  // Through OpenRouter: how it picks among the model's providers.
+  const [sort, setSort] = useState(saved?.routing?.sort ?? "")
+  const [order, setOrder] = useState((saved?.routing?.order ?? []).join(", "))
+  const [ignore, setIgnore] = useState((saved?.routing?.ignore ?? []).join(", "))
   const [key, setKey] = useState("")
   const [busy, setBusy] = useState(false)
   const hasKey = !!model.has_key[preset]
+  const openRouter = p.kind === "openai" && baseURL.includes("openrouter.ai")
 
   const choose = (id: string) => {
     setPreset(id)
     const s = model.providers[id]
     setBaseURL(s?.base_url ?? PRESETS[id].base_url)
     setName(s?.model ?? PRESETS[id].model)
+    setSort(s?.routing?.sort ?? "")
+    setOrder((s?.routing?.order ?? []).join(", "))
+    setIgnore((s?.routing?.ignore ?? []).join(", "))
     setKey("")
   }
 
@@ -80,7 +88,9 @@ function ModelSection() {
     e.preventDefault()
     setBusy(true)
     try {
-      const next = await api.saveModel(preset, { kind: p.kind, base_url: baseURL.trim(), model: name.trim() }, removeKey ? null : key.trim() ? key.trim() : undefined)
+      const slugs = (s: string) => s.split(/[,\s]+/).filter(Boolean)
+      const routing = openRouter ? { sort, order: slugs(order), ignore: slugs(ignore) } : undefined
+      const next = await api.saveModel(preset, { kind: p.kind, base_url: baseURL.trim(), model: name.trim(), routing }, removeKey ? null : key.trim() ? key.trim() : undefined)
       setModel(next)
       setKey("")
       toast.success(removeKey ? t("Removed the key.") : t("The agent now uses {provider}.", { provider: t(p.label) }))
@@ -134,6 +144,28 @@ function ModelSection() {
             <Field label={t("Base URL")} htmlFor="model-base">
               <input id="model-base" className="field" value={baseURL} onChange={(e) => setBaseURL(e.target.value)} placeholder={p.kind === "anthropic" ? "https://api.anthropic.com" : "https://…/v1"} />
             </Field>
+            {/* A model several providers serve: which one OpenRouter picks. */}
+            {openRouter && (
+              <>
+                <Field label={t("Provider routing")} htmlFor="model-sort">
+                  <select id="model-sort" className="field" value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
+                    <option value="">{t("Balanced (OpenRouter's choice)")}</option>
+                    <option value="price">{t("Lowest price")}</option>
+                    <option value="throughput">{t("Fastest output")}</option>
+                    <option value="latency">{t("Quickest to start")}</option>
+                  </select>
+                </Field>
+                <Field label={t("Try first")} htmlFor="model-order">
+                  <input id="model-order" className="field" value={order} onChange={(e) => setOrder(e.target.value)} placeholder={t("Provider slugs, such as deepinfra, novita")} />
+                </Field>
+                <Field label={t("Never use")} htmlFor="model-ignore">
+                  <input id="model-ignore" className="field" value={ignore} onChange={(e) => setIgnore(e.target.value)} placeholder={t("Optional")} />
+                </Field>
+                <p className="self-end pb-2 text-[12.5px] text-ink-2 sm:col-span-1">
+                  {t("Should a provider fail, the next is used. Each conversation stays with one provider, so its cached turns are reused.")}
+                </p>
+              </>
+            )}
             <div className="sm:col-span-2">
               <Field label={t("API key")} htmlFor="model-key">
                 <div className="flex gap-2">

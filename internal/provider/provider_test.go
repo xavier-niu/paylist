@@ -1,8 +1,12 @@
 package provider
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -116,5 +120,58 @@ func TestAttachments(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("OpenAI: missing %s in %s", want, got)
 		}
+	}
+}
+
+// Through OpenRouter: the routing chosen, the conversation's session, and a
+// cache mark for Claude. Elsewhere none of it.
+func TestOpenRouterRequest(t *testing.T) {
+	var body map[string]any
+	var session string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = nil
+		_ = json.Unmarshal(b, &body)
+		session = r.Header.Get("X-Session-Id")
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+	ctx := WithSession(context.Background(), "paylist-1-abc")
+	msgs := []Message{{Role: "user", Text: "hi"}}
+
+	// The path stands in for OpenRouter's host.
+	c := &openAIClient{cfg: Config{BaseURL: srv.URL + "/openrouter.ai/api/v1", Model: "anthropic/claude-sonnet-5.5",
+		Routing: &Routing{Sort: "price", Ignore: []string{"flaky"}}}, http: srv.Client()}
+	if _, _, err := c.Step(ctx, "sys", msgs, nil, func(string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := body["provider"].(map[string]any)
+	if p["sort"] != "price" || p["allow_fallbacks"] != true || p["order"] != nil || len(p["ignore"].([]any)) != 1 {
+		t.Errorf("provider: %v", body["provider"])
+	}
+	if cc, _ := body["cache_control"].(map[string]any); cc["type"] != "ephemeral" {
+		t.Errorf("cache_control: %v", body["cache_control"])
+	}
+	if session != "paylist-1-abc" {
+		t.Errorf("session: %q", session)
+	}
+
+	// No routing chosen, another model: OpenRouter's own choice, its cache by itself.
+	c.cfg.Routing, c.cfg.Model = nil, "deepseek/deepseek-chat"
+	if _, _, err := c.Step(ctx, "sys", msgs, nil, func(string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if body["provider"] != nil || body["cache_control"] != nil || session != "paylist-1-abc" {
+		t.Errorf("plain: %v %v %q", body["provider"], body["cache_control"], session)
+	}
+
+	// Not OpenRouter: none of it.
+	c.cfg = Config{BaseURL: srv.URL + "/v1", Model: "anthropic/claude", Routing: &Routing{Sort: "price"}}
+	if _, _, err := c.Step(ctx, "sys", msgs, nil, func(string) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if body["provider"] != nil || body["cache_control"] != nil || session != "" {
+		t.Errorf("elsewhere: %v %v %q", body["provider"], body["cache_control"], session)
 	}
 }

@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -114,6 +116,49 @@ type modelRequest struct {
 	BaseURL string  `json:"base_url"`
 	Model   string  `json:"model"`
 	APIKey  *string `json:"api_key"` // omitted: keep the stored key; "": remove it
+	// Routing, through OpenRouter: how it picks among the model's providers.
+	Routing *store.Routing `json:"routing"`
+}
+
+// cleanRouting checks OpenRouter routing as given: a sort it knows, and
+// providers by slug (lower case, each once). None when it says nothing.
+func cleanRouting(r *store.Routing) (*store.Routing, error) {
+	if r == nil {
+		return nil, nil
+	}
+	sort := strings.ToLower(strings.TrimSpace(r.Sort))
+	if !slices.Contains(provider.Sorts, sort) {
+		return nil, fmt.Errorf("unknown routing %q: price, throughput or latency", r.Sort)
+	}
+	slugs := func(in []string) ([]string, error) {
+		var out []string
+		for _, s := range in {
+			s = strings.ToLower(strings.TrimSpace(s))
+			if s == "" || slices.Contains(out, s) {
+				continue
+			}
+			if len(s) > 60 || strings.ContainsAny(s, " ,") {
+				return nil, fmt.Errorf("%q isn't a provider's slug, such as deepinfra", s)
+			}
+			out = append(out, s)
+		}
+		if len(out) > 20 {
+			return nil, errors.New("name at most 20 providers")
+		}
+		return out, nil
+	}
+	order, err := slugs(r.Order)
+	if err != nil {
+		return nil, err
+	}
+	ignore, err := slugs(r.Ignore)
+	if err != nil {
+		return nil, err
+	}
+	if sort == "" && len(order) == 0 && len(ignore) == 0 {
+		return nil, nil
+	}
+	return &store.Routing{Sort: sort, Order: order, Ignore: ignore}, nil
 }
 
 func (s *Server) handleSaveModel(w http.ResponseWriter, r *http.Request) {
@@ -134,6 +179,14 @@ func (s *Server) handleSaveModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conf := store.ProviderConf{Kind: req.Kind, BaseURL: strings.TrimSpace(req.BaseURL), Model: strings.TrimSpace(req.Model)}
+	if req.Kind == "openai" {
+		routing, err := cleanRouting(req.Routing)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, sentence(err))
+			return
+		}
+		conf.Routing = routing
+	}
 	ms, err := s.opts.Store.SaveProvider(r.Context(), u.ID, req.Preset, conf, req.APIKey)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, sentence(err))
@@ -157,6 +210,9 @@ func (s *Server) providerClientFor(ctx context.Context, userID int64) (provider.
 		return nil, provider.Config{}, &provider.Error{Msg: sentence(err), Status: http.StatusInternalServerError}
 	}
 	cfg := provider.Config{Kind: conf.Kind, BaseURL: conf.BaseURL, Model: conf.Model, APIKey: key}
+	if r := conf.Routing; r != nil {
+		cfg.Routing = &provider.Routing{Sort: r.Sort, Order: r.Order, Ignore: r.Ignore}
+	}
 	client, err := provider.New(cfg, s.opts.AllowFake, s.http)
 	return client, cfg, err
 }

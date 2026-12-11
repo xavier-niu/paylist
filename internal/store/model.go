@@ -13,6 +13,17 @@ type ProviderConf struct {
 	Kind    string `json:"kind"`
 	BaseURL string `json:"base_url"`
 	Model   string `json:"model"`
+	// Routing is how OpenRouter picks the provider serving the model.
+	Routing *Routing `json:"routing,omitempty"`
+}
+
+// Routing is OpenRouter's choice among a model's providers: what to prefer
+// (price, throughput or latency; "" for OpenRouter's own balance), which
+// to try first, and which never to use, by their slugs.
+type Routing struct {
+	Sort   string   `json:"sort,omitempty"`
+	Order  []string `json:"order,omitempty"`
+	Ignore []string `json:"ignore,omitempty"`
 }
 
 // ModelSettings is what the browser may see: never the keys, only whether one is set.

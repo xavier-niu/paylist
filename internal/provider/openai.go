@@ -22,6 +22,11 @@ type openAIClient struct {
 	http *http.Client
 }
 
+// openRouter is whether it talks to OpenRouter, which routes among providers.
+func (c *openAIClient) openRouter() bool {
+	return strings.Contains(c.cfg.BaseURL, "openrouter.ai")
+}
+
 func (c *openAIClient) url() string {
 	base := strings.TrimRight(c.cfg.BaseURL, "/")
 	if base == "" {
@@ -118,6 +123,27 @@ func (c *openAIClient) Step(ctx context.Context, system string, msgs []Message, 
 	if len(defs) > 0 {
 		body["tools"] = defs
 	}
+	openRouter := c.openRouter()
+	if openRouter {
+		if r := c.cfg.Routing; r != nil && (r.Sort != "" || len(r.Order) > 0 || len(r.Ignore) > 0) {
+			// Another provider when the chosen one fails: steady over strict.
+			p := map[string]any{"allow_fallbacks": true}
+			if r.Sort != "" {
+				p["sort"] = r.Sort
+			}
+			if len(r.Order) > 0 {
+				p["order"] = r.Order
+			}
+			if len(r.Ignore) > 0 {
+				p["ignore"] = r.Ignore
+			}
+			body["provider"] = p
+		}
+		// Claude caches only what's marked: the conversation so far, each turn.
+		if strings.HasPrefix(c.cfg.Model, "anthropic/") {
+			body["cache_control"] = map[string]any{"type": "ephemeral"}
+		}
+	}
 	buf, _ := json.Marshal(body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url(), bytes.NewReader(buf))
 	if err != nil {
@@ -128,8 +154,12 @@ func (c *openAIClient) Step(ctx context.Context, system string, msgs []Message, 
 	if c.cfg.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
 	}
-	if strings.Contains(c.cfg.BaseURL, "openrouter.ai") {
+	if openRouter {
 		req.Header.Set("X-Title", "Paylist")
+		// One conversation, one provider (while it's up): its cache holds the turns before.
+		if id := sessionOf(ctx); id != "" {
+			req.Header.Set("X-Session-Id", id)
+		}
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {

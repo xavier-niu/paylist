@@ -241,6 +241,8 @@ func (s *Server) handleAgentChat(w http.ResponseWriter, r *http.Request) {
 	// The turn's own context: it keeps the request's user and ledger, but
 	// not its end, so it runs on when the page goes.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), maxAgentTurnTime)
+	// Its turns on one provider, through OpenRouter: the cache there holds the ones before.
+	ctx = provider.WithSession(ctx, fmt.Sprintf("paylist-%d-%s", u.ID, id))
 	run := &agentRun{userID: u.ID, chatID: id, turnStart: len(history), cancel: cancel}
 	if !s.runs.start(run) {
 		cancel()

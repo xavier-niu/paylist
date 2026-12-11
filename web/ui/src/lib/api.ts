@@ -70,6 +70,14 @@ export interface ProviderConf {
   kind: "anthropic" | "openai" | "fake"
   base_url: string
   model: string
+  /** Through OpenRouter: what to prefer among the model's providers, which to try first, which never to use (by slug). */
+  routing?: Routing
+}
+
+export interface Routing {
+  sort?: "" | "price" | "throughput" | "latency"
+  order?: string[]
+  ignore?: string[]
 }
 
 export interface ModelSettings {

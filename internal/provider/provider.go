@@ -26,6 +26,39 @@ type Config struct {
 	BaseURL string `json:"base_url"`
 	APIKey  string `json:"-"`
 	Model   string `json:"model"`
+	// Routing is how OpenRouter picks among the providers serving the
+	// model; nil leaves it to OpenRouter.
+	Routing *Routing `json:"routing,omitempty"`
+}
+
+// Routing is OpenRouter's choice of provider for a model several serve.
+// Should the one chosen fail, the next is tried.
+type Routing struct {
+	// Sort is what to prefer: "price", "throughput" or "latency"; ""
+	// leaves it to OpenRouter, which weighs price against reliability.
+	Sort string `json:"sort,omitempty"`
+	// Order is the providers to try first, in order (their OpenRouter
+	// slugs, such as "anthropic" or "deepinfra"): others after them.
+	Order []string `json:"order,omitempty"`
+	// Ignore is the providers never to use.
+	Ignore []string `json:"ignore,omitempty"`
+}
+
+// Sorts are Routing's Sort values.
+var Sorts = []string{"", "price", "throughput", "latency"}
+
+type sessionKey struct{}
+
+// WithSession marks the requests made with ctx as one conversation's, by an
+// id of its own: OpenRouter then keeps them on one provider, whose prompt
+// cache the earlier turns filled.
+func WithSession(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, sessionKey{}, id)
+}
+
+func sessionOf(ctx context.Context) string {
+	id, _ := ctx.Value(sessionKey{}).(string)
+	return id
 }
 
 // Tool is a tool the model may call, with its input's JSON Schema.

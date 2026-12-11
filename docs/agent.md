@@ -13,6 +13,18 @@ Chat with an assistant that works on the open ledger:
 - It works in the background: leave the page, or close it, and the turn goes on. The sidebar shows the agent at work, and a note says when it has replied. A turn that makes no progress for five minutes is closed.
 - Conversations are saved as they go, so you can pick one up later.
 
+## Through OpenRouter
+
+A model on OpenRouter is often served by several providers. Settings → AI model shows, for OpenRouter:
+
+- **Provider routing**: *Balanced* leaves the choice to OpenRouter, which weighs price against reliability; or prefer the *lowest price*, the *fastest output*, or the one *quickest to start*.
+- **Try first**: providers to use before any other, by their OpenRouter slug (`deepinfra`, `novita`), in order.
+- **Never use**: providers to leave out.
+
+Should the provider chosen fail, OpenRouter uses the next one, so a turn doesn't fail with it.
+
+Each conversation stays with one provider: its requests carry the conversation as their session, so the turns after the first go where the earlier ones are cached, and cost less. (A provider order, given in *Try first*, keeps them on its first provider anyway.) Claude models are told to cache, which they don't do on their own; most others cache by themselves.
+
 ## How it runs
 
 The model runs on the server, with the key stored there. Each turn opens an MCP client session to an in-memory MCP server for the signed-in user, lists its tools, and loops (model → tool calls → results) until the model answers, streaming text and tool activity to the browser as newline-delimited JSON. With Claude it runs at medium effort with prompt caching, and keeps earlier assistant turns as written.
