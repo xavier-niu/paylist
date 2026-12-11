@@ -28,10 +28,15 @@ export interface AppState {
   quickAdd: () => void
   /** Opens an entry's form, to change or delete it. */
   editEntry: (e: Entry) => void
-  /** Opens the refund dialog (R); for a purchase, filled in from it and with it picked. */
-  refund: (of?: Entry) => void
-  /** Opens the refund of a renewal paid from a balance: back to the balance, the ledger left alone. */
-  refundBalance: (r: LedgerRenewal) => void
+  /**
+   * Opens the refund dialog (R); for a purchase, filled in from it and with
+   * it picked. A subscription's renewal is refunded and its subscription
+   * cancelled, or refunded only: cancel says which starts picked (refund only
+   * unless said).
+   */
+  refund: (of?: Entry, cancel?: boolean) => void
+  /** Opens the refund of a renewal paid from a balance: back to the balance, the ledger left alone. cancel as refund's. */
+  refundBalance: (r: LedgerRenewal, cancel?: boolean) => void
 }
 
 export const AppContext = createContext<AppState | null>(null)

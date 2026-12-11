@@ -37,14 +37,19 @@ type RefundInput struct {
 	OrigCurrency string   `json:"orig_currency,omitempty"`
 	// New: add it as a refund of its own, even if a purchase matches.
 	New bool `json:"new,omitempty"`
+	// Cancel says, for a subscription renewal's entry, whether its
+	// subscription ends with the refund (today, or the day it was due if
+	// that has come): true, whatever was refunded; false, it keeps running,
+	// even refunded in full. nil: it ends when its latest renewal comes back
+	// in full.
+	Cancel *bool `json:"cancel,omitempty"`
 }
 
 // RefundResult is what a refund did: deleted one purchase, added a negative
 // amount, or, when several purchases match, nothing yet (pick one by id).
 type RefundResult struct {
 	Refunded *Entry `json:"refunded,omitempty"`
-	// Cancelled is the subscription that ended with it: the refund in full
-	// of its latest renewal.
+	// Cancelled is the subscription that ended with it (see RefundInput.Cancel).
 	Cancelled *Subscription `json:"cancelled,omitempty"`
 	Reduced   *Entry        `json:"reduced,omitempty"` // part refunded: the purchase as it now is
 	Added     *Entry        `json:"added,omitempty"`
@@ -116,7 +121,7 @@ func (s *Store) Refund(ctx context.Context, ledgerID int64, in RefundInput, toda
 				return nil, fmt.Errorf("the refund is more than %s cost", e.Name)
 			}
 			if back < cost {
-				return s.refundPart(ctx, ledgerID, e, cost-back, in)
+				return s.refundPart(ctx, ledgerID, e, cost-back, in, today)
 			}
 		}
 		tx, err := s.db.BeginTx(ctx, nil)
@@ -127,9 +132,9 @@ func (s *Store) Refund(ctx context.Context, ledgerID int64, in RefundInput, toda
 		if _, err := s.deleteEntries(ctx, tx, ledgerID, []int64{e.ID}, EntryRefundedFully, true); err != nil {
 			return nil, err
 		}
-		// Its subscription's latest renewal, all of it back: the subscription is cancelled with it.
+		// Its subscription ended with it, as asked; by default when it was the latest renewal, all of it back.
 		ended := false
-		if e.Subscription != nil && e.Subscription.Latest {
+		if e.Subscription != nil && endsWith(in.Cancel, e.Subscription.Latest) {
 			if ended, err = s.endWithRefund(ctx, tx, ledgerID, e, today); err != nil {
 				return nil, err
 			}
@@ -241,7 +246,16 @@ func (s *Store) endByRefund(ctx context.Context, tx *sql.Tx, ledgerID, id int64,
 // currency; a refund in any other (the ledger's, say) is worked back into it
 // at the purchase's own rate: 100 USD at ¥666.45, ¥333 back, leaves ¥333.45
 // and 50.03 USD.
-func (s *Store) refundPart(ctx context.Context, ledgerID int64, e *Entry, left int64, in RefundInput) (*RefundResult, error) {
+// endsWith says whether a refund ends its renewal's subscription: as asked
+// (cancel), or, by default, when all of its latest renewal came back (whole).
+func endsWith(cancel *bool, whole bool) bool {
+	if cancel != nil {
+		return *cancel
+	}
+	return whole
+}
+
+func (s *Store) refundPart(ctx context.Context, ledgerID int64, e *Entry, left int64, in RefundInput, today time.Time) (*RefundResult, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -282,6 +296,13 @@ func (s *Store) refundPart(ctx context.Context, ledgerID int64, e *Entry, left i
 	if err := refundRenewal(ctx, tx, e.ID, left, e.Date, orig, origCur, cost-left); err != nil {
 		return nil, err
 	}
+	// Part of it back, and its subscription ended with it, when asked.
+	ended := ""
+	if e.Subscription != nil && endsWith(in.Cancel, false) {
+		if ended, err = s.endByRefund(ctx, tx, ledgerID, e.Subscription.ID, today); err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -289,5 +310,11 @@ func (s *Store) refundPart(ctx context.Context, ledgerID int64, e *Entry, left i
 	if err != nil {
 		return nil, err
 	}
-	return &RefundResult{Reduced: after}, nil
+	res := &RefundResult{Reduced: after}
+	if ended != "" {
+		if res.Cancelled, err = s.GetSubscription(ctx, ledgerID, e.Subscription.ID, today); err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
 }

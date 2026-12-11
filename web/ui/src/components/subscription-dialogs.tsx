@@ -3,6 +3,7 @@ import { CalendarIcon, ChevronDownCircleIcon, CoinsIcon, CreditCardIcon, HashIco
 import { toast } from "sonner"
 
 import { DatePicker } from "@/components/date-picker"
+import { askRefundCancel, RefundChoice } from "@/components/refund-choice"
 import { Segments } from "@/components/segments"
 import { SubscriptionHistory } from "@/components/subscription-history"
 import { parseAmount, settleAmount } from "@/lib/amount"
@@ -76,65 +77,90 @@ function useRate(open: boolean, from: string, to: string, date: string) {
 const unitName = (u: CycleUnit, n: number) =>
   ({ day: tn(n, "day", "days"), week: tn(n, "week", "weeks"), month: tn(n, "month", "months"), year: tn(n, "year", "years") })[u]
 
+/** How a renewal is refunded: through its entry (the Refund form), or, paid from a balance, by itself; cancel, whether refund and cancel starts picked. */
+export type Refunder = {
+  refund: (of?: Entry, cancel?: boolean) => void
+  refundBalance: (r: LedgerRenewal, cancel?: boolean) => void
+}
+
+/**
+ * Whether ending it now is a refund: not due yet, and paid before. It stops
+ * in the middle of what was paid for, so it ends by refunding its last
+ * renewal, refund and cancel. Due, or never paid, it's a plain cancel.
+ */
+export const endsByRefund = (sub: Subscription) => sub.next_date > today() && !!sub.last_paid
+
 /**
  * Cancelling a subscription, the same from everywhere (its forms, its rows).
  * Nothing is cancelled ahead: one that won't renew is cancelled when its
- * renewal comes to be confirmed, and ended the day it was due. Cancelled
- * before then, it ends today, in the middle of what was paid for: the refund
- * form opens on its last renewal's entry. Says so, with Undo (resumed as it
- * was, due on the same day). done() once it's cancelled, and once it's
- * resumed; closed() once it's cancelled, for the form it was asked from.
+ * renewal comes to be confirmed, and ended the day it was due. Before then,
+ * once paid, it's a refund: the refund form on its last renewal, refund and
+ * cancel picked, which says what that does (and the form, once saved, ends
+ * it). Otherwise it asks, and says so with Undo (resumed as it was, due on
+ * the same day). done() once it's cancelled, and once it's resumed; closed()
+ * once it's under way, for the form it was asked from.
  */
-/** How a renewal is refunded: through its entry (the Refund form), or, paid from a balance, by itself. */
-export type Refunder = { refund: (of?: Entry) => void; refundBalance: (r: LedgerRenewal) => void }
-
 export function askCancel(ask: ReturnType<typeof useConfirm>[0], sub: Subscription, refund: Refunder, done: () => void, closed?: () => void) {
+  if (endsByRefund(sub)) {
+    closed?.()
+    void refundLast(sub, refund, done)
+    return
+  }
   const due = sub.next_date <= today()
   ask({
     title: t("Cancel {name}?", { name: sub.name }),
-    body: due || !sub.last_paid ? undefined : t("It ends today, and its last renewal is refunded."),
+    body: due ? undefined : t("It ends today."),
     action: t("Cancel subscription"),
     dismiss: t("Keep it"),
     run: async () => {
-      try {
-        await api.updateSubscription(sub.id, { ended_on: due ? sub.next_date : today() })
-      } catch (e) {
-        toast.error((e as Error).message)
-        return
-      }
-      if (!due) void refundLast(sub, refund).catch((e) => toast.error((e as Error).message))
-      toast.success(t("Cancelled {name}.", { name: sub.name }), {
-        action: {
-          label: t("Undo"),
-          onClick: () => {
-            api.updateSubscription(sub.id, { ended_on: "", next_date: sub.next_date }).then(done, (e) => toast.error((e as Error).message))
-          },
-        },
-      })
-      done()
-      closed?.()
+      if (await endSubscription(sub, due ? sub.next_date : today(), done)) closed?.()
     },
   })
 }
 
-/** Cancelled before it was due: the refund of its last renewal. */
-async function refundLast(sub: Subscription, refund: Refunder) {
-  const last = (await api.ledgerRenewals({ subscription: sub.id })).renewals.find((r) => !r.skipped && !r.extra_of)
-  if (last) await refundRenewal(last, refund)
+/** Ended before it was due: the refund form on its last renewal, refund and cancel picked (none: it just ends today). */
+async function refundLast(sub: Subscription, refund: Refunder, done: () => void) {
+  try {
+    const last = (await api.ledgerRenewals({ subscription: sub.id })).renewals.find((r) => !r.skipped && !r.extra_of)
+    if (last) await refundRenewal(last, refund, true)
+    else await endSubscription(sub, today(), done)
+  } catch (e) {
+    toast.error((e as Error).message)
+  }
+}
+
+/** Ends it on that day; says so, with Undo (resumed as it was). Whether it did. */
+async function endSubscription(sub: Subscription, on: string, done: () => void): Promise<boolean> {
+  try {
+    await api.updateSubscription(sub.id, { ended_on: on })
+  } catch (e) {
+    toast.error((e as Error).message)
+    return false
+  }
+  toast.success(t("Cancelled {name}.", { name: sub.name }), {
+    action: {
+      label: t("Undo"),
+      onClick: () => {
+        api.updateSubscription(sub.id, { ended_on: "", next_date: sub.next_date }).then(done, (e) => toast.error((e as Error).message))
+      },
+    },
+  })
+  done()
+  return true
 }
 
 /**
  * A paid renewal's refund: the Refund form on its entry; paid from a
- * balance, its own, back to the balance. Part of it back comes off it; all
- * of it removes it, and, when it's its subscription's latest, cancels the
- * subscription (the server's doing).
+ * balance, its own, back to the balance. Either asks, its subscription
+ * running, whether to refund and cancel it or refund only (cancel: which
+ * starts picked; refund only unless said).
  */
-export async function refundRenewal(r: LedgerRenewal, { refund, refundBalance }: Refunder) {
-  if (!r.entry_id) return refundBalance(r)
+export async function refundRenewal(r: LedgerRenewal, { refund, refundBalance }: Refunder, cancel = false) {
+  if (!r.entry_id) return refundBalance(r, cancel)
   if (!r.date) return
   const { entries } = await api.entries(r.date.slice(0, 7))
   const e = entries.find((x) => x.id === r.entry_id)
-  if (e) refund(e)
+  if (e) refund(e, cancel)
 }
 
 /**
@@ -605,7 +631,7 @@ export function SubscriptionDialog({
                 </button>
               ) : (
                 <button type="button" className="btn ghost !text-red" onClick={cancelIt} disabled={busy}>
-                  {t("Cancel subscription")}
+                  {endsByRefund(sub) ? t("Refund and end") : t("Cancel subscription")}
                 </button>
               )}
             </>
@@ -825,7 +851,7 @@ export function RenewDialog({
         </div>
         <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-1.5 border-t border-rule bg-sheet px-5 py-3.5">
           <button type="button" className="btn ghost !text-red" onClick={cancelIt} disabled={!!busy}>
-            {t("Cancel subscription")}
+            {sub && endsByRefund(sub) ? t("Refund and end") : t("Cancel subscription")}
           </button>
           {/* Together at the right, on a line of their own when the footer wraps (a phone). */}
           <span className="ml-auto flex items-center gap-1.5">
@@ -1225,12 +1251,16 @@ export function RenewalExtraDialog({ renewal, onClose }: { renewal: LedgerRenewa
  * it removes it, and, when it was its subscription's latest, cancels the
  * subscription. Undo puts it back as it was.
  */
-export function BalanceRefundDialog({ renewal, onClose }: { renewal: LedgerRenewal | null; onClose: () => void }) {
+/** cancel: refund and cancel starts picked, rather than refund only (for a renewal, its subscription running). */
+export function BalanceRefundDialog({ renewal, onClose, cancel = false }: { renewal: LedgerRenewal | null; onClose: () => void; cancel?: boolean }) {
   const { ledger, bumpTable } = useApp()
   const r = useLast(renewal)
   const [amount, setAmount] = useState("")
-  // Whether it's its subscription's latest renewal, and that still running: all of it back cancels it.
-  const [ends, setEnds] = useState(false)
+  // A renewal (not an extra cost) whose subscription runs: refund and cancel, or refund only.
+  const [choosing, setChoosing] = useState(false)
+  const [endIt, setEndIt] = useState(false)
+  // Refund and cancel is asked again before it's saved.
+  const [ask, asking] = useConfirm()
   const [busy, setBusy] = useState(false)
   // In what it was paid in: its own currency, when it was another than the ledger's.
   const cur = r?.orig_currency || ledger.currency
@@ -1238,13 +1268,13 @@ export function BalanceRefundDialog({ renewal, onClose }: { renewal: LedgerRenew
   useEffect(() => {
     if (!renewal) return
     setAmount(((renewal.orig_currency ? renewal.orig_amount : renewal.amount) ?? 0).toFixed(2))
-    setEnds(false)
+    setChoosing(false)
+    setEndIt(cancel)
     let live = true
-    Promise.all([api.renewals(renewal.subscription_id), api.subscriptions()]).then(
-      ([rs, list]) => {
-        const latest = rs.find((x) => !x.extra_of)
+    api.subscriptions().then(
+      (list) => {
         const sub = list.subscriptions.find((x) => x.id === renewal.subscription_id)
-        if (live) setEnds(!renewal.extra_of && latest?.id === renewal.id && !!sub && !sub.ended_on)
+        if (live) setChoosing(!renewal.extra_of && !!sub && !sub.ended_on)
       },
       () => {},
     )
@@ -1256,13 +1286,14 @@ export function BalanceRefundDialog({ renewal, onClose }: { renewal: LedgerRenew
   const n = parseAmount(amount)
   const all = Number.isFinite(n) && Math.round(n * 100) === Math.round(total * 100)
   const ready = !!r && Number.isFinite(n) && n > 0 && Math.round(n * 100) <= Math.round(total * 100)
-  const save = async (e: FormEvent) => {
-    e.preventDefault()
+  const save = async (e?: FormEvent, sure = false) => {
+    e?.preventDefault()
     if (!r || !ready || busy) return
+    if (choosing && endIt && !sure) return askRefundCancel(ask, r.name, () => void save(undefined, true))
     setBusy(true)
     try {
       const was = r
-      const res = await api.refundBalanceRenewal(was.subscription_id, was.id, all ? undefined : n)
+      const res = await api.refundBalanceRenewal(was.subscription_id, was.id, all ? undefined : n, choosing ? endIt : undefined)
       if (res.removed) {
         toast.success(res.cancelled ? t("Refunded {name}: it's cancelled.", { name: was.name }) : t("Refunded {amount} of {name}.", { amount: money(total, cur), name: was.name }), {
           action: {
@@ -1273,16 +1304,24 @@ export function BalanceRefundDialog({ renewal, onClose }: { renewal: LedgerRenew
           },
         })
       } else if (res.reduced) {
-        toast.success(t("Refunded {amount} of {name}: it's {left} now.", { amount: money(n, cur), name: was.name, left: money(res.reduced.amount ?? 0, ledger.currency) }), {
-          action: {
-            label: t("Undo"),
-            onClick: () => {
-              api
-                .updateRenewal(was.subscription_id, was.id, { amount: was.amount ?? 0, ...(was.orig_currency ? { orig_amount: was.orig_amount, orig_currency: was.orig_currency } : {}) })
-                .then(bumpTable, (err) => toast.error((err as Error).message))
+        const ended = res.cancelled
+        toast.success(
+          ended
+            ? t("Refunded {amount} of {name}: it's cancelled.", { amount: money(n, cur), name: was.name })
+            : t("Refunded {amount} of {name}: it's {left} now.", { amount: money(n, cur), name: was.name, left: money(res.reduced.amount ?? 0, ledger.currency) }),
+          {
+            action: {
+              label: t("Undo"),
+              // The amount back, and the subscription resumed as it was, when the refund ended it.
+              onClick: () => {
+                api
+                  .updateRenewal(was.subscription_id, was.id, { amount: was.amount ?? 0, ...(was.orig_currency ? { orig_amount: was.orig_amount, orig_currency: was.orig_currency } : {}) })
+                  .then(() => ended && api.updateSubscription(ended.id, { ended_on: "", next_date: ended.next_date }))
+                  .then(bumpTable, (err) => toast.error((err as Error).message))
+              },
             },
           },
-        })
+        )
       }
       bumpTable()
       onClose()
@@ -1295,6 +1334,7 @@ export function BalanceRefundDialog({ renewal, onClose }: { renewal: LedgerRenew
   return (
     <Dialog open={!!renewal} onOpenChange={(v) => !v && onClose()}>
       <DialogContent className={sheet}>
+        {asking}
         <form onSubmit={save} className="min-w-0">
           <div className="px-7 pt-6 pb-1">
             <DialogTitle className="flex items-center gap-2 text-[13px] font-normal text-ink-2">
@@ -1313,6 +1353,7 @@ export function BalanceRefundDialog({ renewal, onClose }: { renewal: LedgerRenew
                 <Sum text={amount} />
               </span>
             </Line>
+            {choosing && <RefundChoice cancel={endIt} onChange={setEndIt} row={row} label={labelCls} />}
           </div>
           <div className="sticky bottom-0 z-10 flex items-center gap-1.5 border-t border-rule bg-sheet px-5 py-3.5">
             <span className="ml-auto flex items-center gap-1.5">
@@ -1321,7 +1362,7 @@ export function BalanceRefundDialog({ renewal, onClose }: { renewal: LedgerRenew
               </button>
               <button type="submit" className="btn" disabled={!ready || busy}>
                 {busy && <Spinner className="size-3.5" />}
-                {!all ? t("Refund part") : ends ? t("Refund and cancel") : t("Refund")}
+                {choosing && endIt ? t("Refund and cancel") : !all ? t("Refund part") : t("Refund")}
               </button>
             </span>
           </div>

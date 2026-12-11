@@ -95,7 +95,7 @@ export interface Entry {
   orig_amount?: number
   orig_currency?: string
   /** Added by confirming a subscription's renewal: which one. */
-  subscription?: { id: number; name: string; renewal_id: number; latest: boolean }
+  subscription?: { id: number; name: string; renewal_id: number; latest: boolean; ended_on?: string }
 }
 
 /** A step in an entry's history: created, changed, or part refunded; changes holds each field's before and after. */
@@ -122,7 +122,7 @@ export type SubscriptionEvent = Omit<EntryEvent, "action"> & {
 /** What a refund did: deleted a purchase, added a negative amount, or found several to pick from. */
 export interface RefundResult {
   refunded?: Entry
-  /** The subscription that ended with it: all of its latest renewal refunded. */
+  /** The subscription that ended with it (refund and cancel). */
   cancelled?: Subscription
   /** Part refunded: the purchase as it now is. */
   reduced?: Entry
@@ -540,7 +540,7 @@ export const api = {
   refundMatches: (name: string, amount: number | null) =>
     request<Entry[]>("GET", "/api/refund/matches" + q({ name, amount: amount ?? undefined, today: today() })),
   /** Applies a refund: a picked purchase by id, or its name and amount (with what to record it under if nothing matches). */
-  refund: (body: { id?: number; name?: string; amount?: number; type?: string; card?: string; date?: string; orig_amount?: number; orig_currency?: string; new?: boolean }) => request<RefundResult>("POST", "/api/refund", { ...body, today: today() }),
+  refund: (body: { id?: number; name?: string; amount?: number; type?: string; card?: string; date?: string; orig_amount?: number; orig_currency?: string; new?: boolean; cancel?: boolean }) => request<RefundResult>("POST", "/api/refund", { ...body, today: today() }),
   /** Names used before that hold the text, one per name with how it was last entered. */
   /** With refunds, refunds added as their own entries (negative amounts) come too, as the Refund form offers them. */
   suggest: (text: string, limit?: number, refunds?: boolean) => request<Suggestion[]>("GET", "/api/entries/suggest" + q({ q: text, limit, refunds: refunds ? 1 : undefined })),
@@ -576,8 +576,9 @@ export const api = {
   /** Puts a confirmed renewal right: when it was paid, what it came to. Its entry changes with it. */
   /** An extra cost of a renewal: added onto it when paid as it was (the renewal comes back), or an entry of its own (that extra comes back). */
   /** Refunds a renewal paid from a balance: part (amount, in its currency), or all of it. */
-  refundBalanceRenewal: (subscription: number, id: number, amount?: number) =>
-    request<{ reduced?: LedgerRenewal; removed?: Renewal; cancelled?: Subscription }>("POST", `/api/subscriptions/${subscription}/renewals/${id}/refund`, { amount, today: today() }),
+  /** cancel: whether its subscription ends with it (refund and cancel), or runs on (refund only). */
+  refundBalanceRenewal: (subscription: number, id: number, amount: number | undefined, cancel?: boolean) =>
+    request<{ reduced?: LedgerRenewal; removed?: Renewal; cancelled?: Subscription }>("POST", `/api/subscriptions/${subscription}/renewals/${id}/refund`, { amount, cancel, today: today() }),
   /** Takes back a balance renewal's refund in full. */
   restoreRenewal: (subscription: number, id: number) => request<LedgerRenewal>("POST", `/api/subscriptions/${subscription}/renewals/${id}/restore`, { today: today() }),
   addRenewalExtra: (subscription: number, id: number, r: { amount: number; orig_amount?: number; orig_currency?: string; in_ledger?: boolean; card?: string; date?: string; note?: string }) =>

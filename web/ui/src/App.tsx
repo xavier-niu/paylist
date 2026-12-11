@@ -112,6 +112,8 @@ export function App() {
   const [refundOf, setRefundOf] = useState<Entry | null>(null)
   // A renewal paid from a balance being refunded.
   const [balanceRefund, setBalanceRefund] = useState<LedgerRenewal | null>(null)
+  // A subscription renewal's refund: whether refund and cancel starts picked, rather than refund only.
+  const [refundCancels, setRefundCancels] = useState(false)
 
   useEffect(() => {
     // A new page closes the phone menu, whatever led there.
@@ -316,11 +318,15 @@ export function App() {
     bumpTable: () => setTableVersion((v) => v + 1),
     quickAdd: () => setForm({ open: true }),
     editEntry: (entry) => setForm({ open: true, entry }),
-    refund: (of) => {
+    refund: (of, cancel) => {
+      setRefundCancels(!!cancel)
       setRefundOf(of ?? null)
       setRefunding(true)
     },
-    refundBalance: setBalanceRefund,
+    refundBalance: (r, cancel) => {
+      setRefundCancels(!!cancel)
+      setBalanceRefund(r)
+    },
   }
 
   const signOut = async () => {
@@ -536,8 +542,8 @@ export function App() {
         </div>
       </div>
       <EntryDialog open={form.open} entry={form.entry} onOpenChange={(open) => setForm((f) => ({ ...f, open }))} />
-      <EntryDialog refund of={refundOf} open={refunding} onOpenChange={setRefunding} />
-      <BalanceRefundDialog renewal={balanceRefund} onClose={() => setBalanceRefund(null)} />
+      <EntryDialog refund of={refundOf} cancel={refundCancels} open={refunding} onOpenChange={setRefunding} />
+      <BalanceRefundDialog renewal={balanceRefund} cancel={refundCancels} onClose={() => setBalanceRefund(null)} />
       <LedgerSettingsDialog id={ledgerSettings} onClose={closeLedgerSettings} />
       <NewLedgerDialog open={newLedger} onOpenChange={setNewLedger} currency={ledger.currency} onCreated={(l) => void reloadLedgers(l.id)} />
       <Toaster position="bottom-center" />

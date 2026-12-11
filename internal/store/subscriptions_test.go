@@ -823,15 +823,15 @@ func TestRefundBalanceRenewal(t *testing.T) {
 		t.Fatal(err, rn)
 	}
 	// Part of it: it comes down by it.
-	res, err := st.RefundRenewal(ctx, L, sb.ID, rn.ID, ptr(10.0), today)
+	res, err := st.RefundRenewal(ctx, L, sb.ID, rn.ID, ptr(10.0), nil, today)
 	if err != nil || res.Reduced == nil || *res.Reduced.Amount != 20 || res.Reduced.Refunded == nil || *res.Reduced.Refunded != 10 || res.Cancelled != nil {
 		t.Fatalf("part: %v %+v", err, res)
 	}
-	if _, err := st.RefundRenewal(ctx, L, sb.ID, rn.ID, ptr(21.0), today); err == nil {
+	if _, err := st.RefundRenewal(ctx, L, sb.ID, rn.ID, ptr(21.0), nil, today); err == nil {
 		t.Error("more than it came to")
 	}
 	// All of what's left: gone, and the subscription cancelled with it, today.
-	res, err = st.RefundRenewal(ctx, L, sb.ID, rn.ID, nil, today)
+	res, err = st.RefundRenewal(ctx, L, sb.ID, rn.ID, nil, nil, today)
 	if err != nil || res.Removed == nil || res.Cancelled == nil || res.Cancelled.EndedOn != "2026-12-09" {
 		t.Fatalf("all: %v %+v", err, res)
 	}
@@ -860,7 +860,75 @@ func TestRefundBalanceRenewal(t *testing.T) {
 	// One with an entry is refunded through it.
 	sb2, _ := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("Card one"), Amount: ptr(5.0), NextDate: ptr("2026-12-01")}, today)
 	rn2, _, _ := st.Renew(ctx, L, sb2.ID, RenewInput{}, today)
-	if _, err := st.RefundRenewal(ctx, L, sb2.ID, rn2.ID, nil, today); !errors.Is(err, ErrRefundEntry) {
+	if _, err := st.RefundRenewal(ctx, L, sb2.ID, rn2.ID, nil, nil, today); !errors.Is(err, ErrRefundEntry) {
 		t.Errorf("with an entry: %v", err)
+	}
+}
+
+// A refund says whether its subscription ends with it: refund and cancel
+// ends it even for part of a renewal; refund only keeps it running even
+// refunded in full. Through its entry, or paid from a balance.
+func TestRefundCancel(t *testing.T) {
+	st, u := newStore(t)
+	L := personal(t, st, u)
+	ctx := WithActor(context.Background(), u.ID, "")
+	today := day(t, "2026-12-09")
+	yes, no := true, false
+	paid := func(name string, inLedger bool) (*Subscription, *Renewal) {
+		sb, err := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr(name), Amount: ptr(30.0), NextDate: ptr("2026-12-01"), InLedger: ptr(inLedger)}, today)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rn, _, err := st.Renew(ctx, L, sb.ID, RenewInput{}, today)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sb, rn
+	}
+
+	// Its entry, part of it back, and cancelled: it ends today, and the entry comes down.
+	sb, rn := paid("Part and cancel", true)
+	res, err := st.Refund(ctx, L, RefundInput{ID: *rn.EntryID, Amount: ptr(10.0), Cancel: &yes}, today)
+	if err != nil || res.Reduced == nil || res.Reduced.Amount != 20 || res.Cancelled == nil || res.Cancelled.EndedOn != "2026-12-09" {
+		t.Fatalf("part and cancel: %v %+v", err, res)
+	}
+	// Its entry, all of it back, refund only: the renewal goes, the subscription runs on.
+	sb, rn = paid("All, refund only", true)
+	if e, _ := st.GetEntry(ctx, L, *rn.EntryID); e.Subscription == nil || e.Subscription.EndedOn != "" {
+		t.Fatalf("its entry: %+v", e)
+	}
+	res, err = st.Refund(ctx, L, RefundInput{ID: *rn.EntryID, Cancel: &no}, today)
+	if err != nil || res.Refunded == nil || res.Cancelled != nil {
+		t.Fatalf("all, refund only: %v %+v", err, res)
+	}
+	if got, _ := st.GetSubscription(ctx, L, sb.ID, today); got.EndedOn != "" || got.Renewals != 0 || got.NextDate != "2027-01-01" {
+		t.Errorf("after refund only: %+v", got)
+	}
+
+	// From a balance, part of it back, and cancelled.
+	sb, rn = paid("Balance part and cancel", false)
+	rr, err := st.RefundRenewal(ctx, L, sb.ID, rn.ID, ptr(10.0), &yes, today)
+	if err != nil || rr.Reduced == nil || rr.Cancelled == nil || rr.Cancelled.EndedOn != "2026-12-09" {
+		t.Fatalf("balance, part and cancel: %v %+v", err, rr)
+	}
+	// From a balance, all of it back, refund only.
+	sb, rn = paid("Balance all, refund only", false)
+	rr, err = st.RefundRenewal(ctx, L, sb.ID, rn.ID, nil, &no, today)
+	if err != nil || rr.Removed == nil || rr.Cancelled != nil {
+		t.Fatalf("balance, all, refund only: %v %+v", err, rr)
+	}
+	if got, _ := st.GetSubscription(ctx, L, sb.ID, today); got.EndedOn != "" {
+		t.Errorf("balance, after refund only: %+v", got)
+	}
+	// Cancelled already: it stays as it was.
+	sb, rn = paid("Ended already", true)
+	if _, err := st.UpdateSubscription(ctx, L, sb.ID, SubscriptionInput{EndedOn: ptr("2026-12-05")}, today); err != nil {
+		t.Fatal(err)
+	}
+	if res, err = st.Refund(ctx, L, RefundInput{ID: *rn.EntryID, Amount: ptr(5.0), Cancel: &yes}, today); err != nil || res.Cancelled != nil {
+		t.Errorf("ended already: %v %+v", err, res)
+	}
+	if got, _ := st.GetSubscription(ctx, L, sb.ID, today); got.EndedOn != "2026-12-05" {
+		t.Errorf("ended already, now: %s", got.EndedOn)
 	}
 }

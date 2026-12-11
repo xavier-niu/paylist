@@ -391,12 +391,13 @@ func (s *Server) handleRefundRenewal(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Amount *float64 `json:"amount"`
+		Cancel *bool    `json:"cancel"`
 		Today  string   `json:"today"`
 	}
 	if !decode(w, r, &req) {
 		return
 	}
-	res, err := s.opts.Store.RefundRenewal(r.Context(), currentLedger(r.Context()).ID, id, rid, req.Amount, requestToday(req.Today))
+	res, err := s.opts.Store.RefundRenewal(r.Context(), currentLedger(r.Context()).ID, id, rid, req.Amount, req.Cancel, requestToday(req.Today))
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "No such renewal.")
 		return

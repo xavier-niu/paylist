@@ -21,8 +21,7 @@ Pick *Balance* at the end of *Paid with*'s cards for a subscription paid from an
 
 - The same from everywhere: *Cancel subscription* in its forms, or on its pending row on the Subscriptions page.
 - **Nothing is cancelled ahead.** One you won't renew is cancelled when its renewal comes to be confirmed, instead of confirming it: it ends on the day it was due.
-- Cancelled before then, it ends today, and the refund form opens on its last renewal.
-- **One already paid for is cancelled by its refund**: *Refund* on its latest paid renewal, all of it back.
+- **Ending it before then is a refund**: the button reads *Refund* on its planned row and *Refund and end* in its forms. The refund form opens on its last renewal with *Refund and cancel* picked (see Refunds); once that refund is saved, it ends today and its planned renewals go. Close the refund form and nothing changes. (Never paid, it just ends today.)
 - Undo resumes it as it was. Once cancelled, the Subscriptions page shows it on the day it ended, as *Cancelled*, with *Resume* there, on its latest paid renewal, and in its forms.
 
 ## Refunds
@@ -31,7 +30,8 @@ Every paid renewal has *Refund*, on its row and in *Change renewal*.
 
 - **Paid with a card**: its entry is an ordinary entry named after the subscription (marked ↻ in Spending, its history linking to the subscription). *Refund* (or R in Spending, picking that entry) takes the refund off the entry and off its renewal, whose row shows what's left beside what it was, struck through.
 - **Paid from a balance**: it has no entry, so the refund goes back to the balance and Spending is left alone. Part comes off the renewal, as above.
-- **All of it back** removes the renewal (with its entry, if any): it wasn't charged after all. When it was the latest, the subscription is cancelled with it; the button reads *Refund and cancel*.
+- **All of it back** removes the renewal (with its entry, if any): it wasn't charged after all.
+- **Refund and cancel, or refund only**: while the subscription runs, the refund form asks which, for any of its renewals, part or all of it back. *Refund and cancel* ends it today (or the day it was due, once that has come), its planned renewals gone, and warns off it for one that runs until its next renewal and just won't renew: that one is cancelled when the renewal comes up. *Refund only* leaves it running, renewing as planned. *Refund* on a paid row starts on *Refund only*; on a planned row, on *Refund and cancel*.
 - Deleting a renewal's entry in Spending removes the renewal the same way, without asking.
 - Undo brings back both, as they were, and resumes the subscription if the refund cancelled it.
 

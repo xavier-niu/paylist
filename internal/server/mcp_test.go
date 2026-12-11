@@ -458,4 +458,22 @@ func TestMCPSubscriptions(t *testing.T) {
 	if i := slices.IndexFunc(got.Subscriptions, func(x subscriptionOut) bool { return x.ID == pp.Subscription.ID }); i < 0 || got.Subscriptions[i].EndedOn != "" || got.Subscriptions[i].Renewals != 1 {
 		t.Errorf("after the refund was taken back: %+v", got.Subscriptions)
 	}
+	// Refund only, all of it back: it runs on. Refund and cancel, part of it back: it ends.
+	ref, msg = callTool[store.RefundResult](t, s, "refund", map[string]any{"id": *paid.Renewal.EntryID, "cancel": false})
+	if msg != "" || ref.Refunded == nil || ref.Cancelled != nil {
+		t.Fatalf("refund only: %s %+v", msg, ref)
+	}
+	again, msg := callTool[renewed](t, s, "renew_subscription", map[string]any{"id": pp.Subscription.ID})
+	if msg != "" || again.Renewal.EntryID == nil {
+		t.Fatalf("Paper confirmed again: %s %+v", msg, again)
+	}
+	ref, msg = callTool[store.RefundResult](t, s, "refund", map[string]any{"id": *again.Renewal.EntryID, "amount": 2, "cancel": true})
+	if msg != "" || ref.Reduced == nil || ref.Cancelled == nil || ref.Cancelled.EndedOn == "" {
+		t.Errorf("part, and cancel: %s %+v", msg, ref)
+	}
+	// From a balance, all of it back, refund only.
+	rf, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": bal.Subscription.ID, "action": "refund", "cancel": false})
+	if msg != "" || rf.Subscription.EndedOn != "" || rf.Subscription.Renewals != 0 {
+		t.Errorf("balance, refund only: %s %+v", msg, rf.Subscription)
+	}
 }

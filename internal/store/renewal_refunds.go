@@ -28,8 +28,9 @@ type RenewalRefund struct {
 
 // RefundRenewal refunds a renewal paid from a balance: back is what came
 // back, in the renewal's currency (what it was paid in when another than
-// the ledger's); nil, or all of it, refunds it in full.
-func (s *Store) RefundRenewal(ctx context.Context, ledgerID, subscriptionID, id int64, back *float64, today time.Time) (*RenewalRefund, error) {
+// the ledger's); nil, or all of it, refunds it in full. cancel says whether
+// its subscription ends with it, as RefundInput.Cancel does.
+func (s *Store) RefundRenewal(ctx context.Context, ledgerID, subscriptionID, id int64, back *float64, cancel *bool, today time.Time) (*RenewalRefund, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -78,7 +79,23 @@ func (s *Store) RefundRenewal(ctx context.Context, ledgerID, subscriptionID, id 
 		if err != nil {
 			return nil, err
 		}
-		return &RenewalRefund{Reduced: out}, tx.Commit()
+		// Its subscription ended with it, when asked.
+		ended := ""
+		if was.ExtraOf == nil && endsWith(cancel, false) {
+			if ended, err = s.endByRefund(ctx, tx, ledgerID, subscriptionID, today); err != nil {
+				return nil, err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+		res := &RenewalRefund{Reduced: out}
+		if ended != "" {
+			if res.Cancelled, err = s.GetSubscription(ctx, ledgerID, subscriptionID, today); err != nil {
+				return nil, err
+			}
+		}
+		return res, nil
 	}
 
 	// All of it: gone, kept to come back; and its subscription ended with it, when it was the latest.
@@ -108,7 +125,7 @@ func (s *Store) RefundRenewal(ctx context.Context, ledgerID, subscriptionID, id 
 		return nil, err
 	}
 	res := &RenewalRefund{Removed: &was.Renewal}
-	if latest == id && was.ExtraOf == nil {
+	if was.ExtraOf == nil && endsWith(cancel, latest == id) {
 		if r.Ended, err = s.endByRefund(ctx, tx, ledgerID, subscriptionID, today); err != nil {
 			return nil, err
 		}

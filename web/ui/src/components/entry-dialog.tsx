@@ -4,6 +4,8 @@ import { toast } from "sonner"
 
 import { DatePicker } from "@/components/date-picker"
 import { toastDeleted } from "@/components/delete-entries"
+import { useConfirm } from "@/components/confirm"
+import { askRefundCancel, RefundChoice } from "@/components/refund-choice"
 import { RenewalMark } from "@/components/renewal-mark"
 import { EntryHistory } from "@/components/entry-history"
 import { ChoiceSelect, focusField, OptionSelect, Tag } from "@/components/option-select"
@@ -33,12 +35,15 @@ export function EntryDialog({
   refund = false,
   of,
   onSaved,
+  cancel = false,
 }: {
   open: boolean
   onOpenChange: (o: boolean) => void
   entry?: Entry | null
   /** Changing an entry: called with it as saved, or null when it was deleted. */
   onSaved?: (e: Entry | null) => void
+  /** A subscription renewal's refund: refund and cancel starts picked, rather than refund only. */
+  cancel?: boolean
   refund?: boolean
   /** A refund of this purchase: the form starts from it, with it picked. */
   of?: Entry | null
@@ -102,6 +107,11 @@ export function EntryDialog({
   // picked is deleted (the same amount) or goes down by the refund (more); -1 adds the refund as new.
   const [found, setFound] = useState<{ key: string; matches: Entry[] } | null>(null)
   const [pickedMatch, setPickedMatch] = useState(-1)
+  // A subscription renewal's refund: its subscription ended with it (refund and cancel), or running on (refund only).
+  const [endIt, setEndIt] = useState(false)
+  // Refund and cancel is asked again before it's saved; sure once it was.
+  const [ask, asking] = useConfirm()
+  const sure = useRef(false)
   // The purchase last picked from the list, kept picked as the list comes back for its amount.
   const keepRef = useRef<number | null>(null)
   // Its row, focused when picked, goes while the list comes back: the focus goes back to it then.
@@ -115,6 +125,7 @@ export function EntryDialog({
     setSuggesting(false)
     setFound(null)
     setCur(ledger.currency)
+    setEndIt(cancel)
     if (refund && of) {
       setName(of.name)
       setAmount(of.amount.toFixed(2))
@@ -293,6 +304,8 @@ export function EntryDialog({
   const matches = locked || !matchesReady ? [] : found!.matches
   // Opened for a purchase picked in the table, it's that one throughout, whatever the amount.
   const picked = locked ? of! : pickedMatch >= 0 ? matches[pickedMatch] : undefined
+  // A renewal's entry, its subscription running: refund and cancel, or refund only.
+  const choosing = !!picked?.subscription && !picked.subscription.ended_on
   // A refund bigger than what it's taken off.
   const tooMuch = !!picked && Number.isFinite(n) && Math.round(Math.abs(n) * 100) > Math.round(picked.amount * 100)
   // Picked, but costing more than the refund: it goes down by it.
@@ -308,8 +321,8 @@ export function EntryDialog({
     const res = await api.refund(
       picked
         ? partial
-          ? { id: picked.id, amount: Math.abs(n), ...paidElsewhere }
-          : { id: picked.id }
+          ? { id: picked.id, amount: Math.abs(n), ...paidElsewhere, ...(choosing ? { cancel: endIt } : {}) }
+          : { id: picked.id, ...(choosing ? { cancel: endIt } : {}) }
         : // Added as a refund of its own, whatever matches.
           { name: name.trim(), amount: Math.abs(n), type, card, date, ...paidElsewhere, new: true },
     )
@@ -332,14 +345,24 @@ export function EntryDialog({
       })
     } else if (res.reduced && picked) {
       const was = picked
-      toast.success(t("Refunded {amount} of {name}: it's {left} now.", { amount: money(Math.abs(n), ledger.currency), name: was.name, left: money(res.reduced.amount, ledger.currency) }), {
-        action: {
-          label: t("Undo"),
-          onClick: () => {
-            api.updateEntry(was.id, { amount: was.amount, orig_amount: was.orig_amount, orig_currency: was.orig_currency ?? "" }).then(bumpTable, (err) => toast.error((err as Error).message))
+      const ended = res.cancelled
+      toast.success(
+        ended
+          ? t("Refunded {amount} of {name}: it's cancelled.", { amount: money(Math.abs(n), ledger.currency), name: was.name })
+          : t("Refunded {amount} of {name}: it's {left} now.", { amount: money(Math.abs(n), ledger.currency), name: was.name, left: money(res.reduced.amount, ledger.currency) }),
+        {
+          action: {
+            label: t("Undo"),
+            // The amount back, and the subscription resumed as it was, when the refund ended it.
+            onClick: () => {
+              api
+                .updateEntry(was.id, { amount: was.amount, orig_amount: was.orig_amount, orig_currency: was.orig_currency ?? "" })
+                .then(() => ended && api.updateSubscription(ended.id, { ended_on: "", next_date: ended.next_date }))
+                .then(bumpTable, (err) => toast.error((err as Error).message))
+            },
           },
         },
-      })
+      )
     } else if (res.added) {
       toast.success(t("Added a refund of {amount}.", { amount: money(Math.abs(res.added.amount), ledger.currency) }))
     }
@@ -354,6 +377,14 @@ export function EntryDialog({
     // A plain Enter in a field (or a list it opened) doesn't add: Shift+Enter does.
     if (plainEnter.current) return
     if (!ready || busy || (refund && !matchesReady)) return
+    if (refund && choosing && endIt && !sure.current) {
+      askRefundCancel(ask, picked!.subscription!.name, () => {
+        sure.current = true
+        void save()
+      })
+      return
+    }
+    sure.current = false
     setBusy(true)
     try {
       if (refund) {
@@ -455,6 +486,7 @@ export function EntryDialog({
           }
         }}
       >
+        {asking}
         <form ref={formRef} onSubmit={save} className="min-w-0">
           <div className="px-7 pt-6 pb-1">
             {/* Which form this is; the name is a field like the others, below. */}
@@ -554,6 +586,7 @@ export function EntryDialog({
                 </span>
               </div>
             )}
+            {refund && choosing && <RefundChoice cancel={endIt} onChange={setEndIt} row={row} label={name_} />}
             {entry?.orig_currency && entry.orig_amount != null && (
               // Paid in another currency; changing the amount here leaves that behind.
               <div className={row}>
@@ -692,7 +725,7 @@ export function EntryDialog({
             </button>
             <button type="submit" title="Shift+Enter" className="btn" disabled={!ready || busy || (refund && !matchesReady)}>
               {busy && <Spinner className="size-3.5" />}
-              {refund ? (picked ? (partial ? t("Refund part") : picked.subscription?.latest ? t("Refund and cancel") : t("Refund")) : t("Add refund")) : entry ? t("Save") : t("Add")}
+              {refund ? (picked ? (choosing && endIt ? t("Refund and cancel") : partial ? t("Refund part") : t("Refund")) : t("Add refund")) : entry ? t("Save") : t("Add")}
               <kbd className={cn(keyHint, "!bg-paper/15 !text-paper/75")} aria-label="Shift+Enter">⇧↵</kbd>
             </button>
           </div>
