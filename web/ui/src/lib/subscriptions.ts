@@ -108,11 +108,16 @@ export function priceLabel(s: Pick<Subscription, "amount" | "currency" | "every"
   return { day: t("{amount} every {n} days", vars), week: t("{amount} every {n} weeks", vars), month: t("{amount} every {n} months", vars), year: t("{amount} every {n} years", vars) }[s.unit]
 }
 
-/** When one started on start renews next: a cycle on from it, the first such day from today, on its day of the month (as the server works it out). */
+/**
+ * When one started on start renews next, on its day of the month (as the
+ * server works it out): still in its first cycle, start itself, its first
+ * payment to confirm; else the first such day from today.
+ */
 export function renewsNextFrom(start: string, every: number, unit: CycleUnit): string {
   const anchor = Number(start.slice(8, 10))
   const from = today()
   let d = nextRenewal(start, every, unit, anchor)
+  if (d > from) return start
   while (d < from) d = nextRenewal(d, every, unit, anchor)
   return d
 }

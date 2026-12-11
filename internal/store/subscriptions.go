@@ -87,8 +87,9 @@ type SubscriptionInput struct {
 	Unit     *string  `json:"unit"`
 	NextDate *string  `json:"next_date"`
 	// StartedOn is the day it started (paid first), kept; "" when not known.
-	// A new one given it without NextDate renews next a cycle on from it,
-	// on the first such day from today, and on that day of the month.
+	// A new one given it without NextDate renews on that day of the month:
+	// still in its first cycle, the day it started waits to be confirmed as
+	// its first payment; else it renews next on the first such day from today.
 	StartedOn *string `json:"started_on"`
 	InLedger  *bool   `json:"in_ledger"`
 	Note      *string `json:"note"`
@@ -320,9 +321,14 @@ func (s *Store) cleanSubscription(ctx context.Context, tx *sql.Tx, ledgerID int6
 			}
 			sb.StartedOn = start.Format(dateLayout)
 			// A new one without the date it renews next: worked out from when it started.
+			// Still in its first cycle, the day it started is its first payment, which
+			// waits to be confirmed as a renewal does; else, the first renewal from today.
 			if was == nil && in.NextDate == nil {
 				next := NextRenewal(start, sb.Every, sb.Unit, start.Day())
-				for next.Before(from) {
+				if next.After(from) {
+					next = start
+				}
+				for next.After(start) && next.Before(from) {
 					next = NextRenewal(next, sb.Every, sb.Unit, start.Day())
 				}
 				sb.NextDate, sb.Anchor = next.Format(dateLayout), start.Day()

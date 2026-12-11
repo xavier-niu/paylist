@@ -342,8 +342,9 @@ func TestRenewEarly(t *testing.T) {
 	}
 }
 
-// Added by the day it started: it renews a cycle on from it, the first such
-// day from today, keeping that day of the month.
+// Added by the day it started: still in its first cycle, that day is its
+// first payment, due to be confirmed; else the first renewal from today.
+// Either way on that day of the month.
 func TestStartedOn(t *testing.T) {
 	ctx := context.Background()
 	st, u := newStore(t)
@@ -353,8 +354,12 @@ func TestStartedOn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sb.NextDate != "2026-02-28" || sb.Anchor != 31 || sb.Following != "2026-03-31" || sb.StartedOn != "2026-01-31" {
-		t.Errorf("started Jan 31: next %s, on the %d, then %s, started %q", sb.NextDate, sb.Anchor, sb.Following, sb.StartedOn)
+	if sb.NextDate != "2026-01-31" || !sb.Due || sb.Anchor != 31 || sb.Following != "2026-02-28" || sb.StartedOn != "2026-01-31" {
+		t.Errorf("started Jan 31: next %s (due %v), on the %d, then %s, started %q", sb.NextDate, sb.Due, sb.Anchor, sb.Following, sb.StartedOn)
+	}
+	// Its first payment confirmed: a cycle on, on its day (or the month's last).
+	if _, sb, err = st.Renew(ctx, L, sb.ID, RenewInput{}, today); err != nil || sb.NextDate != "2026-02-28" || sb.Renewals != 1 || sb.Due {
+		t.Errorf("first payment confirmed: %v %+v", err, sb)
 	}
 	// Changing when it started keeps when it renews next; it can't be after today; "" forgets it.
 	if sb, err = st.UpdateSubscription(ctx, L, sb.ID, SubscriptionInput{StartedOn: ptr("2025-01-15")}, today); err != nil || sb.StartedOn != "2025-01-15" || sb.NextDate != "2026-02-28" {
@@ -371,10 +376,10 @@ func TestStartedOn(t *testing.T) {
 	if both.NextDate != "2026-03-09" || both.StartedOn != "2024-06-02" {
 		t.Errorf("both: next %s, started %s", both.NextDate, both.StartedOn)
 	}
-	// Started today: it renews a cycle on, not today.
+	// Started today: today's payment waits to be confirmed.
 	sb, _ = st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("News"), Amount: ptr(9.0), StartedOn: ptr("2026-02-10"), Unit: ptr("year")}, today)
-	if sb.NextDate != "2027-02-10" {
-		t.Errorf("started today: next %s", sb.NextDate)
+	if sb.NextDate != "2026-02-10" || !sb.Due || sb.Following != "2027-02-10" {
+		t.Errorf("started today: next %s, due %v, then %s", sb.NextDate, sb.Due, sb.Following)
 	}
 	// Started long ago, weekly: the first renewal from today, today included.
 	sb, _ = st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("Paper"), Amount: ptr(3.0), StartedOn: ptr("2026-01-13"), Unit: ptr("week")}, today)

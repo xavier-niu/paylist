@@ -517,6 +517,10 @@ export function SubscriptionDialog({
               {cycleLabel({ every: everyN, unit, next_date: renewsNext, anchor_day: anchor })} · {t("then {date}", { date: dateLabel(following) })}
             </Hint>
           )}
+          {/* Still in its first cycle: the day it started is its first payment, to confirm (or skip, if it's in Spending already). */}
+          {!sub && !exact && ready && renewsNext === started && (
+            <Hint id="sub-first">{t("Its first payment, on the day it started, waits to be confirmed.")}</Hint>
+          )}
           <Line icon={<ChevronDownCircleIcon />} label={t("Type")}>
             <OptionSelect kind="type" label={t("Type")} placeholder={t("Empty")} value={type} options={options.types} onChange={setType} className={box} />
           </Line>
