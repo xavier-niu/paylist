@@ -22,7 +22,7 @@ Pick *Balance* at the end of *Paid with*'s cards for a subscription paid from an
 - The same from everywhere: *Cancel subscription* in its forms, or on its pending row on the Subscriptions page.
 - **Nothing is cancelled ahead.** One you won't renew is cancelled when its renewal comes to be confirmed, instead of confirming it: it ends on the day it was due.
 - **Ending it before then is a refund**: the button reads *Refund* on its planned row and *Refund and end* in its forms. The refund form opens on its last renewal with *Refund and cancel* picked (see Refunds); once that refund is saved, it ends today and its planned renewals go. Close the refund form and nothing changes. (Never paid, it just ends today.)
-- Undo resumes it as it was. Once cancelled, the Subscriptions page shows it on the day it ended, as *Cancelled*, with *Resume* there, on its latest paid renewal, and in its forms.
+- Undo resumes it as it was. Once cancelled, its latest paid renewal on the Subscriptions page says when it ends (hover its status: *Paid · Ends Dec 11*), and a month without one shows it on the day it ends, as *Cancelled*; *Resume* is on either, and in its forms.
 
 ## Refunds
 
@@ -69,7 +69,7 @@ Each subscription keeps one, as an entry does: who added it, who changed what, e
 
 A month's renewals, as Spending lists a month's entries (‹ › or the month's name for another):
 
-- which subscription, its type, what it came to (and in another currency), when it was paid, what it was paid with, and whether it was paid, skipped or an extra cost, with the month's total;
+- which subscription, its type, what it came to (and in another currency), how often it renews (*Weekly*, *Monthly*, *Every 3 months*), when it was paid, what it was paid with, and whether it was paid, skipped or an extra cost (an icon before its name; hover it for what it says), with the month's total;
 - the month's renewals still to come: *Planned* (with *Renew* on each subscription's next one, to pay it early) or *To confirm* (with *Confirm*, once their day has come), and what they'll come to;
 - Spending's toolbar: filter, sort (with its own default), search, export the month as CSV, refund, and add a new subscription.
 

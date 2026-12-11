@@ -1,12 +1,12 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react"
-import { ArrowUpDownIcon, BanIcon, StickyNoteIcon, CalendarClockIcon, CalendarXIcon, CircleAlertIcon, DownloadIcon, EllipsisIcon, ListFilterIcon, CircleCheckIcon, CirclePlusIcon, PencilIcon, PlusIcon, RepeatIcon, RotateCcwIcon, Undo2Icon, WalletIcon } from "lucide-react"
+import { ArrowUpDownIcon, BanIcon, StickyNoteIcon, CircleDashedIcon, CreditCardIcon, CalendarXIcon, CircleXIcon, CircleAlertIcon, DownloadIcon, EllipsisIcon, ListFilterIcon, CircleCheckIcon, CirclePlusIcon, PencilIcon, PlusIcon, RepeatIcon, RotateCcwIcon, Undo2Icon, WalletIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { useConfirm } from "@/components/confirm"
 import { FilterLine, isActive, passes, SortLine, ToolbarSearch, ToolbarToggle, type Filter } from "@/components/ledger-filters"
 import { MonthHeading } from "@/components/month-picker"
 import { Tag } from "@/components/option-select"
-import { askCancel, latestPaid, refundRenewal, RenewalEditDialog, RenewalExtraDialog, resumeSubscription, SubscriptionDialog, SubscriptionPopup, type SubscriptionView } from "@/components/subscription-dialogs"
+import { askCancel, endsByRefund, latestPaid, refundRenewal, RenewalEditDialog, RenewalExtraDialog, resumeSubscription, SubscriptionDialog, SubscriptionPopup, type SubscriptionView } from "@/components/subscription-dialogs"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Loading, Skeleton } from "@/components/ui/skeleton"
 import { api, currencySymbol, dateLabel, money, monthLabel, plainAmount, thisMonth, today, type LedgerOrder, type LedgerRenewal, type RenewalInput, type RenewalTable, type Subscription } from "@/lib/api"
@@ -14,6 +14,7 @@ import { t, tn } from "@/lib/i18n"
 import { Money, Original } from "@/lib/money"
 import { optionColor, useApp } from "@/lib/state"
 import { matches } from "@/lib/search"
+import { cycleName } from "@/lib/subscriptions"
 import { cn } from "@/lib/utils"
 import { AmountCell, DateCell, HeaderFigure } from "@/views/ledger-view"
 
@@ -37,8 +38,8 @@ type Row = LedgerRenewal & { pending?: "due" | "upcoming" | "ended" }
 /** What became of a renewal: paid or skipped; or what's still to happen. */
 function status(r: Row): { icon: ComponentType<{ className?: string }>; text: string } {
   if (r.pending === "due") return { icon: CircleAlertIcon, text: t("To confirm") }
-  if (r.pending === "upcoming") return { icon: CalendarClockIcon, text: t("Planned") }
-  if (r.pending === "ended") return { icon: CalendarXIcon, text: t("Cancelled") }
+  if (r.pending === "upcoming") return { icon: CircleDashedIcon, text: t("Planned") }
+  if (r.pending === "ended") return { icon: CircleXIcon, text: t("Cancelled") }
   if (r.skipped) return { icon: BanIcon, text: t("Skipped") }
   // An extra cost of a renewal, paid another way than it: an entry of its own.
   if (r.extra_of) return { icon: CirclePlusIcon, text: t("Extra") }
@@ -159,9 +160,10 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
       "amount-asc": (a, b) => amount(a) - amount(b) || a.id - b.id,
       name: (a, b) => a.name.localeCompare(b.name) || dayOf(a).localeCompare(dayOf(b)),
     }
-    // Those cancelled that end (or ended) this month: a row on that day, in place of the renewal that won't come.
+    // Those cancelled that end (or ended) this month: a row on that day, in place of the renewal that won't come;
+    // unless their latest paid renewal is this month's, which says so itself (endNote), not a row of its own.
     const ended: Row[] = (subs ?? [])
-      .filter((s) => s.ended_on?.slice(0, 7) === month)
+      .filter((s) => s.ended_on?.slice(0, 7) === month && !table.renewals.some((r) => r.subscription_id === s.id && latestPaid(s, r)))
       .map((s) => ({ id: -(100000 + s.id), subscription_id: s.id, due_date: s.ended_on!, created_at: "", name: s.name, type: s.type, card: "", pending: "ended" }))
     return [...(table.renewals as Row[]), ...pending, ...ended]
       .sort(by[order])
@@ -176,6 +178,13 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
   const monthPaid = useMemo(() => (table?.renewals ?? []).filter((r) => !r.skipped), [table])
   const monthTotal = useMemo(() => monthPaid.reduce((sum, r) => sum + (r.amount ?? 0), 0), [monthPaid])
   const subOf = (id: number) => subs?.find((s) => s.id === id)
+  // On a cancelled subscription's latest paid renewal: when it ends, or ended. On a line of its own (cap), or after the status.
+  const endNote = (r: Row, cap = false) => {
+    const sub = subOf(r.subscription_id)
+    if (r.pending || !sub?.ended_on || !latestPaid(sub, r)) return ""
+    const key = sub.ended_on > today() ? (cap ? "Ends {date}" : "ends {date}") : cap ? "Cancelled {date}" : "cancelled {date}"
+    return t(key, { date: dateLabel(sub.ended_on, { month: "short", day: "numeric" }) })
+  }
   const color = (type: string) => (type ? optionColor(options, "type", type) : "gray")
   const replace = (saved: LedgerRenewal) =>
     setTable((tb) => {
@@ -237,7 +246,8 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
       title={t("Open {name}", { name: r.name })}
     >
       <RepeatIcon aria-hidden="true" className="size-3.5 shrink-0 text-ink-2" />
-      <span className={cn("truncate font-medium", r.note && "max-w-full shrink-0")} translate="no">
+      {/* Cancelled: its name struck through. */}
+      <span className={cn("truncate font-medium", r.note && "max-w-full shrink-0", r.pending === "ended" && "line-through decoration-1")} translate="no">
         {r.name}
       </span>
       {/* The note: what's left beside the name, cut short first. */}
@@ -249,32 +259,40 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
       )}
     </button>
   )
-  const statusCell = (r: Row) => {
+  // What became of it, as an icon before its name; what it says (and when it was due, when it ends) on hover.
+  const statusIcon = (r: Row) => {
     const { icon: Icon, text } = status(r)
     const late = !r.skipped && !r.pending && r.date && r.date !== r.due_date
+    const short = (d: string) => dateLabel(d, { month: "short", day: "numeric" })
+    const label = [
+      text,
+      // Cancelled: nothing paid, so its day is here rather than under Paid on.
+      r.pending === "ended" ? short(r.due_date) : "",
+      late ? t("Due {date}", { date: short(r.due_date) }) : "",
+      endNote(r, true),
+    ]
+      .filter(Boolean)
+      .join(" · ")
     return (
-      <span className="flex items-center gap-1">
-        <span
-          className={cn("flex min-w-0 items-center gap-1.5 text-[13px] text-ink-2", r.pending ? "h-6 rounded-full bg-wash px-2.5 text-[12.5px] font-medium" : "flex-1")}
-          title={r.pending === "ended" ? t(r.due_date > today() ? "Ends on {date}" : "Cancelled on {date}", { date: dateLabel(r.due_date) }) : t("Due {date}", { date: dateLabel(r.due_date) })}
-        >
-          <Icon aria-hidden="true" className="size-3.5 shrink-0 opacity-70" />
-          <span className="truncate">
-            {text}
-            {late && <span className="text-muted-foreground"> · {t("due {date}", { date: dateLabel(r.due_date, { month: "short", day: "numeric" }) })}</span>}
-          </span>
-        </span>
-        {r.pending && <span className="flex-1" />}
-        {/* Its subscription cancelled from its row, the same for one paid (the latest), due or planned (the next). */}
+      <span role="img" aria-label={label} title={label} className={cn("grid size-7 place-items-center", r.pending === "due" ? "text-ink" : "text-ink-2")}>
+        <Icon aria-hidden="true" className="size-4" />
+      </span>
+    )
+  }
+  // What can be done with it, at the end of its row.
+  const actionsCell = (r: Row) => {
+    return (
+      <span className="flex items-center justify-end gap-1">
+        {/* Its subscription ended from its row, due or planned (the next): due, a cancel; planned, once paid, a refund (askCancel). */}
         {cancels(r) && (
           <button
             type="button"
             onClick={() => askCancel(ask, subOf(r.subscription_id)!, { refund, refundBalance }, bumpTable)}
             className="pick grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-wash hover:text-red focus-visible:ring-2 focus-visible:ring-ink/25"
-            aria-label={t("Cancel subscription")}
-            title={t("Cancel subscription")}
+            aria-label={endsByRefund(subOf(r.subscription_id)!) ? t("Refund") : t("Cancel subscription")}
+            title={endsByRefund(subOf(r.subscription_id)!) ? t("Refund") : t("Cancel subscription")}
           >
-            <CalendarXIcon aria-hidden="true" className="size-3.5" />
+            {endsByRefund(subOf(r.subscription_id)!) ? <Undo2Icon aria-hidden="true" className="size-3.5" /> : <CalendarXIcon aria-hidden="true" className="size-3.5" />}
           </button>
         )}
         {refunds(r) && (
@@ -289,7 +307,7 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
           </button>
         )}
         {/* Cancelled: resumed from the same place. */}
-        {!r.pending && resumes(r) && (
+        {resumes(r) && (
           <button
             type="button"
             onClick={() => resume(r)}
@@ -307,13 +325,14 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
         )}
         {/* Not due yet, but next: it can be paid early. */}
         {r.pending === "upcoming" && renewable(r) && (
-          <button type="button" onClick={() => open(r, "renew")} className="pill !h-7 shrink-0 !px-3 text-[12.5px]" title={t("Renew early")}>
-            {t("Renew")}
-          </button>
-        )}
-        {r.pending === "ended" && resumes(r) && (
-          <button type="button" onClick={() => resume(r)} className="pill !h-7 shrink-0 !px-3 text-[12.5px]">
-            {t("Resume")}
+          <button
+            type="button"
+            onClick={() => open(r, "renew")}
+            className="pick grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-wash hover:text-ink focus-visible:ring-2 focus-visible:ring-ink/25"
+            aria-label={t("Renew early")}
+            title={t("Renew early")}
+          >
+            <CreditCardIcon aria-hidden="true" className="size-3.5" />
           </button>
         )}
         {/* What it came to beyond itself, this cycle (calls past a plan's allowance): an extra cost. */}
@@ -465,34 +484,44 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
             {/* Fixed columns: a long name or note is cut short, not the dates beside it. */}
             <table className="grid-table min-w-[1000px] table-fixed">
               <colgroup>
+                <col style={{ width: 40 }} />
                 <col />
-                <col style={{ width: 150 }} />
+                <col style={{ width: 130 }} />
                 {/* Wider when an amount has what was paid in another currency beside it. */}
                 <col style={{ width: rows?.some((r) => r.orig_currency) ? 200 : 130 }} />
-                <col style={{ width: 130 }} />
-                <col style={{ width: 130 }} />
-                <col style={{ width: 250 }} />
+                <col style={{ width: 120 }} />
+                <col style={{ width: 110 }} />
+                <col style={{ width: 120 }} />
+                <col style={{ width: 140 }} />
               </colgroup>
               <thead>
                 <tr>
+                  <th className="!px-0">
+                    <span className="sr-only">{t("Status")}</span>
+                  </th>
                   <th className="!pl-3">{t("Subscription")}</th>
                   <th>{t("Type")}</th>
                   <th className="!text-right">
                     {t("Amount")} <span className="text-muted-foreground">{currencySymbol(currency)}</span>
                   </th>
+                  <th>{t("Cycle")}</th>
                   <th>{t("Paid on")}</th>
                   <th>{t("Paid with")}</th>
-                  <th>{t("Status")}</th>
+                  <th>
+                    <span className="sr-only">{t("Actions")}</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
                 {rows === null && <SkeletonRows />}
                 {rows?.map((r, i) => {
                   const day = dayOf(r)
-                  const faded = byDay && i > 0 && dayOf(rows[i - 1]) === day
+                  // The day greyed when the row above shows it already (one cancelled shows none).
+                  const faded = byDay && i > 0 && dayOf(rows[i - 1]) === day && rows[i - 1].pending !== "ended"
                   return (
                     <tr key={r.id} className={cn("row group/row", (r.skipped || r.pending) && "text-muted-foreground")}>
-                      <td className="pl-2">{nameCell(r)}</td>
+                      <td className="!px-0 text-center">{statusIcon(r)}</td>
+                      <td className="pl-0">{nameCell(r)}</td>
                       <td className="px-3">{r.type && <Tag name={r.type} color={color(r.type)} className="!bg-transparent !px-0 !shadow-none" />}</td>
                       <td>
                         {r.skipped || r.amount == null ? (
@@ -522,8 +551,12 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
                           </span>
                         )}
                       </td>
+                      {/* How often its subscription renews: Weekly, Monthly, Every 3 months. */}
+                      <td className="px-3 text-[13px] text-ink-2">{subOf(r.subscription_id) && <span className="block truncate">{cycleName(subOf(r.subscription_id)!)}</span>}</td>
                       <td>
-                        {editable(r) ? (
+                        {r.pending === "ended" ? (
+                          <span className={cn("block", canWrite ? "px-2" : "px-3")}>—</span>
+                        ) : editable(r) ? (
                           <DateCell value={day} faded={faded} label={t("Paid on")} onChange={(d) => d !== day && void update(r, { date: d })} />
                         ) : (
                           <span className={cn("block tabular-nums", canWrite ? "px-2" : "px-3", faded && "opacity-45")}>
@@ -541,7 +574,7 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
                           r.card && <Tag name={r.card} color={optionColor(options, "card", r.card)} className="!bg-transparent !px-0 !shadow-none" />
                         )}
                       </td>
-                      <td className="pl-3">{statusCell(r)}</td>
+                      <td className="pr-2">{actionsCell(r)}</td>
                     </tr>
                   )
                 })}
@@ -549,12 +582,12 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
               {rows && rows.length > 0 && (
                 <tfoot>
                   <tr className="border-t border-rule">
-                    <td colSpan={2} className="h-11 px-3 text-[13px] text-ink-2">
+                    <td colSpan={3} className="h-11 px-3 text-[13px] text-ink-2">
                       {count(paid.filter((r) => !r.extra_of).length)}
                       {toCome > 0 && <span className="text-muted-foreground"> · {t("{amount} to come", { amount: money(toCome, currency) })}</span>}
                     </td>
                     <td className="px-3 text-right text-[14px] font-semibold tabular-nums">{money(total, currency)}</td>
-                    <td colSpan={3} />
+                    <td colSpan={4} />
                   </tr>
                 </tfoot>
               )}
@@ -592,12 +625,14 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-1.5 text-[15px] font-medium">
                         <span className="dot shrink-0" data-color={color(r.type)} />
-                        <span className="truncate" translate="no">
+                        <span className={cn("truncate", r.pending === "ended" && "line-through decoration-1")} translate="no">
                           {r.name}
                         </span>
                       </span>
                       <span className="mt-0.5 block truncate text-[12.5px] text-ink-2">
                         {status(r).text}
+                        {endNote(r) && <> · {endNote(r)}</>}
+                        {subOf(r.subscription_id) && <> · {cycleName(subOf(r.subscription_id)!)}</>}
                         {byBalance(r) ? <> · {t("Balance")}</> : r.card && <> · {r.card}</>}
                         {r.note && <> · {r.note}</>}
                       </span>
@@ -648,6 +683,9 @@ function SkeletonRows() {
     <>
       {[55, 40, 62, 48, 36].map((w, i) => (
         <tr key={i}>
+          <td className="px-2">
+            <Skeleton className="mx-auto size-4 rounded-full" />
+          </td>
           <td className="px-3">
             <Skeleton style={{ width: `${w}%` }} />
           </td>
@@ -656,6 +694,9 @@ function SkeletonRows() {
           </td>
           <td className="px-3">
             <Skeleton className="ml-auto w-14" />
+          </td>
+          <td className="px-3">
+            <Skeleton className="w-14" />
           </td>
           <td className="px-3">
             <Skeleton className="w-16" />

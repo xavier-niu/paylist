@@ -79,6 +79,15 @@ export function t(text: string, vars?: Record<string, string | number>): string 
   return out
 }
 
+/**
+ * t() for a word that reads one way in English and two in Chinese: looked
+ * up as "{context}|{text}" first. tc("cycle", "Weekly") is 每周, where
+ * t("Weekly"), a report's period, is 周报.
+ */
+export function tc(context: string, text: string, vars?: Record<string, string | number>): string {
+  return t(current === "zh" && `${context}|${text}` in ZH ? `${context}|${text}` : text, vars)
+}
+
 /** t() with a count: tn(3, "{n} entry", "{n} entries"). */
 export function tn(n: number, one: string, other: string, vars?: Record<string, string | number>): string {
   return t(n === 1 ? one : other, { n, ...vars })

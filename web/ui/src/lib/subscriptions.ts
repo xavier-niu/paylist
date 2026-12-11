@@ -1,6 +1,6 @@
 // Subscriptions: when one renews, and how to say so.
 import { dateLabel, money, today, type CycleUnit, type MonthRenewal, type Subscription } from "@/lib/api"
-import { lang, t, tn } from "@/lib/i18n"
+import { lang, t, tc, tn } from "@/lib/i18n"
 
 const parse = (d: string) => {
   const [y, m, day] = d.split("-").map(Number)
@@ -51,6 +51,13 @@ export function cycleLabel(s: Pick<Subscription, "every" | "unit" | "anchor_day"
     default:
       return n === 1 ? t("Monthly on the {nth}", { nth: nth(day), d: day }) : t("Every {n} months on the {nth}", { n, nth: nth(day), d: day })
   }
+}
+
+/** How often it renews, in short: "Weekly", "Monthly", "Every 3 months". */
+export function cycleName(s: Pick<Subscription, "every" | "unit">): string {
+  const n = s.every || 1
+  if (n === 1) return tc("cycle", { day: "Daily", week: "Weekly", month: "Monthly", year: "Yearly" }[s.unit])
+  return { day: t("Every {n} days", { n }), week: t("Every {n} weeks", { n }), month: t("Every {n} months", { n }), year: t("Every {n} years", { n }) }[s.unit]
 }
 
 /** Days from today to date: 0 today, negative before. */
