@@ -322,7 +322,8 @@ func (s *Store) cleanSubscription(ctx context.Context, tx *sql.Tx, ledgerID int6
 			sb.StartedOn = start.Format(dateLayout)
 			// A new one without the date it renews next: worked out from when it started.
 			// Still in its first cycle, the day it started is its first payment, which
-			// waits to be confirmed as a renewal does; else, the first renewal from today.
+			// the app and MCP then record as paid (server.payFirst); else, the first
+			// renewal from today.
 			if was == nil && in.NextDate == nil {
 				next := NextRenewal(start, sb.Every, sb.Unit, start.Day())
 				if next.After(from) {

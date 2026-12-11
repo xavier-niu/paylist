@@ -161,13 +161,19 @@ func TestMCPSubscriptions(t *testing.T) {
 	} else if _, msg := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "delete", "id": made.Subscription.ID}); msg != "" {
 		t.Errorf("delete: %s", msg)
 	}
-	// Started today: today's payment is its first renewal, due to be confirmed.
+	// Started today: today's payment is recorded as paid, with its entry; undo takes it back.
 	now := time.Now().Format("2006-01-02")
 	made, msg = callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "create", "name": "Cloud", "amount": 3, "started_on": now})
-	if msg != "" || made.Subscription == nil || made.Subscription.NextDate != now || !made.Subscription.Due {
-		t.Errorf("create started today: %s %+v", msg, made.Subscription)
-	} else if _, msg := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "delete", "id": made.Subscription.ID}); msg != "" {
-		t.Errorf("delete: %s", msg)
+	if sb := made.Subscription; msg != "" || sb == nil || sb.Renewals != 1 || sb.LastPaid != now || sb.Due || sb.NextDate <= now {
+		t.Errorf("create started today: %s %+v", msg, sb)
+	} else {
+		undone, msg := callTool[renewed](t, s, "renew_subscription", map[string]any{"id": sb.ID, "action": "undo"})
+		if msg != "" || undone.Subscription == nil || undone.Subscription.Renewals != 0 || undone.Subscription.NextDate != now {
+			t.Errorf("undo the first payment: %s %+v", msg, undone.Subscription)
+		}
+		if _, msg := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "delete", "id": sb.ID}); msg != "" {
+			t.Errorf("delete: %s", msg)
+		}
 	}
 
 	list, msg := callTool[mcpSubsOut](t, s, "list_subscriptions", map[string]any{"month": "2026-11"})

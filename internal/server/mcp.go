@@ -215,7 +215,7 @@ type mcpManageSubIn struct {
 	Every     *int     `json:"every,omitempty" jsonschema:"create or update: it renews every this many units (1 by default)"`
 	Unit      *string  `json:"unit,omitempty" jsonschema:"create or update: day, week, month (the default) or year"`
 	NextDate  *string  `json:"next_date,omitempty" jsonschema:"create, update or resume: when it renews next, YYYY-MM-DD; for months and years, its day becomes the day of the month it renews on"`
-	StartedOn *string  `json:"started_on,omitempty" jsonschema:"create or update: the day it started (was first paid), YYYY-MM-DD, not after today; kept and shown with it, empty to forget it. Creating without next_date, it renews on this day of the month: still in its first cycle (a cycle on from this day hasn't come), this day is its first payment, due to be confirmed with renew; else it renews next on the first such day from today"`
+	StartedOn *string  `json:"started_on,omitempty" jsonschema:"create or update: the day it started (was first paid), YYYY-MM-DD, not after today; kept and shown with it, empty to forget it. Creating without next_date, it renews on this day of the month: still in its first cycle (a cycle on from this day hasn't come), this day is its first payment, recorded as paid at once (a renewal at its amount, with its entry unless in_ledger is false); else it renews next on the first such day from today"`
 	InLedger  *bool    `json:"in_ledger,omitempty" jsonschema:"create or update: whether confirming a renewal adds an entry (true by default); false for one paid from a balance, such as an app store's or a wallet's, whose top-up is in the ledger already"`
 	Note      *string  `json:"note,omitempty" jsonschema:"create or update: a note, such as the account it's on"`
 	Date      string   `json:"date,omitempty" jsonschema:"cancel: the day it ended. Left out: the day it was due, for one waiting to be confirmed; today otherwise"`
@@ -852,7 +852,7 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "manage_subscription",
-		Description: "Add a subscription to the ledger (create: its name, amount, and either the day it started, started_on, from which Paylist works out when it renews next, or that date exactly, next_date (give both when both are known); it repeats monthly unless every and unit say otherwise; added by started_on still in its first cycle, as a new one usually is, that day's payment comes due at once: confirm it with renew_subscription, or skip it if the user recorded it already), " +
+		Description: "Add a subscription to the ledger (create: its name, amount, and either the day it started, started_on, from which Paylist works out when it renews next, or that date exactly, next_date (give both when both are known); it repeats monthly unless every and unit say otherwise; added by started_on still in its first cycle, as a new one usually is, that day's payment is recorded as paid at once, with its entry; if the user had recorded it already, take it back with renew_subscription undo), " +
 			"change one (update: only the fields given), cancel one (it stops renewing; its renewals stay). Nothing is cancelled ahead: one the user won't renew is cancelled when its renewal comes due, instead of confirming it; cancelled before then it ends now, in the middle of what was paid for, so ask what was refunded and record it with refund. Resume one cancelled (with next_date, when it renews next), " +
 			"or delete one and the record of its renewals (the entries they added stay). Confirm with the user before deleting.",
 		Annotations: &mcp.ToolAnnotations{Title: "Manage a subscription", DestructiveHint: &yes, OpenWorldHint: &no},
@@ -870,7 +870,9 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 		var sb *store.Subscription
 		switch in.Action {
 		case "create":
-			sb, err = st.CreateSubscription(ctx, l.ID, change, today)
+			if sb, err = st.CreateSubscription(ctx, l.ID, change, today); err == nil {
+				sb = s.payFirst(ctx, l, change, sb, today)
+			}
 		case "update":
 			sb, err = st.UpdateSubscription(ctx, l.ID, in.ID, change, today)
 		case "cancel":

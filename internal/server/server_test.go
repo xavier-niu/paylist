@@ -775,3 +775,27 @@ func TestSubscriptionsAPI(t *testing.T) {
 		t.Errorf("delete: %d", code)
 	}
 }
+
+// Added by the day it started, still in its first cycle: that payment is
+// recorded as paid as it's added, and its month's table lists it.
+func TestSubscriptionFirstPaymentAPI(t *testing.T) {
+	e := newEnv(t)
+	c := e.signIn(t, "firstpay@example.com")
+	sb := decodeJSON[store.Subscription](t, e.do(t, c, "POST", "/api/subscriptions", map[string]any{
+		"name": "Cloud", "amount": 30, "started_on": "2026-11-20", "today": "2026-11-24",
+	}))
+	if sb.Renewals != 1 || sb.LastPaid != "2026-11-20" || sb.Paid != 30 || sb.Due || sb.NextDate != "2026-12-20" {
+		t.Fatalf("made: %+v", sb)
+	}
+	tb := decodeJSON[renewalTable](t, e.do(t, c, "GET", "/api/renewals?month=2026-11", nil))
+	if len(tb.Renewals) != 1 || tb.Renewals[0].Date != "2026-11-20" || tb.Renewals[0].EntryID == nil || tb.Renewals[0].Skipped {
+		t.Errorf("November's renewals: %+v", tb.Renewals)
+	}
+	// Given when it renews next, nothing is recorded.
+	other := decodeJSON[store.Subscription](t, e.do(t, c, "POST", "/api/subscriptions", map[string]any{
+		"name": "Gym", "amount": 200, "started_on": "2026-11-20", "next_date": "2026-12-20", "today": "2026-11-24",
+	}))
+	if other.Renewals != 0 || other.NextDate != "2026-12-20" {
+		t.Errorf("with next_date: %+v", other)
+	}
+}

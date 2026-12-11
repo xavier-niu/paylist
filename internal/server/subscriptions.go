@@ -252,12 +252,35 @@ func (s *Server) handleCreateSubscription(w http.ResponseWriter, r *http.Request
 	if !decode(w, r, &req) {
 		return
 	}
-	sb, err := s.opts.Store.CreateSubscription(r.Context(), currentLedger(r.Context()).ID, req.SubscriptionInput, requestToday(req.Today))
+	l, today := currentLedger(r.Context()), requestToday(req.Today)
+	sb, err := s.opts.Store.CreateSubscription(r.Context(), l.ID, req.SubscriptionInput, today)
 	if err != nil {
 		s.subscriptionError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, sb)
+	writeJSON(w, http.StatusCreated, s.payFirst(r.Context(), l, req.SubscriptionInput, sb, today))
+}
+
+// payFirst records a new subscription's first payment as paid. Added by the
+// day it started and still in its first cycle, it renews on that day (as the
+// store works it out): the payment that started it, made already. It's
+// confirmed as a renewal is, at the subscription's amount, converted at that
+// day's rate, adding its entry unless paid from a balance. Should that fail
+// (no rate to be had), it's left waiting to be confirmed.
+func (s *Server) payFirst(ctx context.Context, l *store.Ledger, in store.SubscriptionInput, sb *store.Subscription, today time.Time) *store.Subscription {
+	if in.NextDate != nil || sb.StartedOn == "" || sb.NextDate != sb.StartedOn {
+		return sb
+	}
+	date := sb.StartedOn
+	amount, orig, origCur, err := s.inLedgerCurrency(ctx, l, sb.Currency, sb.Amount, date)
+	if err == nil {
+		var paid *store.Subscription
+		if _, paid, err = s.opts.Store.Renew(ctx, l.ID, sb.ID, store.RenewInput{Date: &date, Amount: &amount, OrigAmount: orig, OrigCurrency: origCur}, today); err == nil {
+			return paid
+		}
+	}
+	s.opts.Logger.Warn("first payment left to confirm", "subscription", sb.ID, "err", err)
+	return sb
 }
 
 func (s *Server) handleUpdateSubscription(w http.ResponseWriter, r *http.Request) {

@@ -6,7 +6,7 @@ What you pay for again and again: streaming, cloud storage, the gym, a domain.
 
 - Each renews every so many days, weeks, months or years. A monthly one renews on the same day each month, and in a shorter month on its last day: one on the 31st renews on Feb 28, then Mar 31.
 - Add one by the day it started, and Paylist estimates when it renews next from that and how often it renews; or give that date exactly. The day it started is shown as *Since Mar 2021*.
-- **Just started?** Added by the day it started, still in its first cycle (started today, say), that day is its first payment: it waits to be confirmed at once, and shows on the Subscriptions page that month. Skip it if it's in Spending already.
+- **Just started?** Added by the day it started, still in its first cycle (started today, say), that day is its first payment: it's recorded as paid as it's added, at its amount (converted at that day's rate), adding its entry to Spending unless paid from a balance, and shows as *Paid* on the Subscriptions page that month. Already in Spending? Undo takes it back. Should the rate not be had, it waits to be confirmed instead.
 - **Nothing is recorded by itself.** When a renewal's day comes, it waits to be confirmed, filled in with the day it was due and its amount. Change them to what was actually charged (a day late, a new price), or skip it. The amount paid becomes what it costs from then on; the next renewal date can be changed too. Undo takes back the latest renewal.
 - **Paid early?** Confirm it on *Renew*: the next one still counts from the day it was due (due Nov 20, paid Nov 18: next Dec 20).
 - **Another currency**: a renewal is converted at its day's rate, as an entry is.

@@ -535,7 +535,6 @@ export const ZH: Record<string, string> = {
   "years": "年",
   "Renews next": "下次续订",
   "then {date}": "之后是 {date}",
-  "Its first payment, on the day it started, waits to be confirmed.": "开始那天的首次付款会等你确认。",
   "Note": "备注",
   "Renewals": "续订",
   "Cancelled on {date}": "{date} 已取消",
