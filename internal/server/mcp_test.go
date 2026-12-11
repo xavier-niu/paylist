@@ -382,6 +382,14 @@ func TestMCPSubscriptions(t *testing.T) {
 	if pc := list.Month.PriceChanges; len(pc) != 1 || pc[0].Name != "Netflix" || pc[0].Date != "2026-11-30" || pc[0].From != 68 || pc[0].To != 72 {
 		t.Errorf("price changes: %+v", pc)
 	}
+	// What it really came to a month over the last twelve, as paid: between its two prices (while those are in them).
+	if time.Now().Before(time.Date(2027, 10, 1, 0, 0, 0, 0, time.UTC)) {
+		for _, sb := range list.Subscriptions {
+			if sb.ID == nf && (sb.Cost == nil || sb.Cost.Monthly < 68 || sb.Cost.Monthly > 72 || sb.Cost.Months <= 0) {
+				t.Errorf("Netflix's cost: %+v", sb.Cost)
+			}
+		}
+	}
 	if _, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": nf, "action": "undo"}); msg != "" {
 		t.Fatalf("undo the new price: %s", msg)
 	}

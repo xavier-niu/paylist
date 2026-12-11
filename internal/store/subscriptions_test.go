@@ -1022,3 +1022,60 @@ func TestRenewCycleStart(t *testing.T) {
 		t.Error("a cycle before it was due")
 	}
 }
+
+// What a subscription really came to over the last twelve months: as paid,
+// its extra costs counted, refunds (in part or in full) taken off.
+func TestSubscriptionCosts(t *testing.T) {
+	st, u := newStore(t)
+	L := personal(t, st, u)
+	ctx := WithActor(context.Background(), u.ID, "")
+	today := day(t, "2026-12-11")
+	sb, err := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("Cloud"), Amount: ptr(50.0), NextDate: ptr("2026-09-01"), InLedger: ptr(false)}, today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []int64{}
+	for range 4 { // Sep, Oct, Nov, Dec 1
+		rn, _, err := st.Renew(ctx, L, sb.ID, RenewInput{}, today)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, rn.ID)
+	}
+	costs, err := st.SubscriptionCosts(ctx, L, today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := costs[sb.ID]; c.Monthly != 50 || c.Months != 3.35 || c.Extra != 0 || c.Refunded != 0 {
+		t.Fatalf("as paid: %+v", c)
+	}
+	// 20 more for November's cycle, on a card; 10 of September's back; October's back in full.
+	if _, err := st.AddRenewalExtra(ctx, L, sb.ID, ids[2], ExtraInput{Amount: 20, InLedger: ptr(true), Card: ptr("Visa"), Date: ptr("2026-11-05")}, today); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RefundRenewal(ctx, L, sb.ID, ids[0], ptr(10.0), nil, today); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RefundRenewal(ctx, L, sb.ID, ids[1], nil, ptr(false), today); err != nil {
+		t.Fatal(err)
+	}
+	costs, _ = st.SubscriptionCosts(ctx, L, today)
+	// September's cycle runs to November (October's gone): 40 over two months; then 70, and December 1 through 11 of its cycle.
+	want := roundCents((40 + 70 + 50*11.0/31) / (3 + 11.0/31))
+	if c := costs[sb.ID]; c.Monthly != want || c.Extra != 20 || c.Refunded != 60 {
+		t.Fatalf("with extra and refunds: %+v, want monthly %v", c, want)
+	}
+	// October's refund taken back: only the 10 is refunded.
+	if _, err := st.RestoreRenewal(ctx, L, sb.ID, ids[1], today); err != nil {
+		t.Fatal(err)
+	}
+	costs, _ = st.SubscriptionCosts(ctx, L, today)
+	if c := costs[sb.ID]; c.Refunded != 10 {
+		t.Fatalf("restored: %+v", c)
+	}
+	// Nothing confirmed yet: none.
+	other, _ := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("New"), Amount: ptr(5.0), NextDate: ptr("2026-12-20")}, today)
+	if _, ok := costs[other.ID]; ok {
+		t.Error("none confirmed")
+	}
+}

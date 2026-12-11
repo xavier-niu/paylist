@@ -53,6 +53,8 @@ type subscriptionOut struct {
 	// Monthly is what it comes to a month in the ledger's currency; none when
 	// no rate was found for its currency.
 	Monthly *float64 `json:"monthly,omitempty"`
+	// Cost is what it really came to over the last twelve months.
+	Cost *store.SubscriptionCost `json:"cost,omitempty" jsonschema:"what it really came to over the twelve months up to today, in the ledger's currency: monthly is that a month (each renewal as paid, with its extra costs, spread over its cycle; refunds taken off), over months of them; extra and refunded are what its extra costs came to and what was paid back in them. None before a renewal of it is confirmed"`
 }
 
 // monthRenewals are a month's renewals: confirmed (paid, or skipped) and to
@@ -131,6 +133,10 @@ func (s *Server) subscriptionList(ctx context.Context, l *store.Ledger, month st
 			out.Unconverted = append(out.Unconverted, cur)
 		}
 	}
+	costs, err := st.SubscriptionCosts(ctx, l.ID, today)
+	if err != nil {
+		return nil, err
+	}
 	var monthly int64
 	// Those due first, keeping the order they come in.
 	slices.SortStableFunc(subs, func(a, b store.Subscription) int {
@@ -144,6 +150,9 @@ func (s *Server) subscriptionList(ctx context.Context, l *store.Ledger, month st
 	})
 	for _, sb := range subs {
 		o := subscriptionOut{Subscription: sb}
+		if c, ok := costs[sb.ID]; ok {
+			o.Cost = &c
+		}
 		if v, ok := fx.convert(store.MonthlyShare(sb.Amount, sb.Every, sb.Unit), sb.Currency); ok {
 			o.Monthly = &v
 			if sb.EndedOn == "" {

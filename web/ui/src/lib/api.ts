@@ -310,6 +310,8 @@ export interface Subscription {
   last_paid?: string
   /** What it comes to a month in the ledger's currency (another at today's rate). */
   monthly?: number
+  /** What it really came to over the last twelve months, as paid: a month (over months of them), its extra costs and what was refunded. None before a renewal is confirmed. */
+  cost?: { monthly: number; months: number; extra?: number; refunded?: number }
 }
 
 export type SubscriptionInput = Partial<Pick<Subscription, "name" | "amount" | "currency" | "type" | "card" | "every" | "unit" | "next_date" | "in_ledger" | "note">> & {

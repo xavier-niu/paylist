@@ -8,7 +8,8 @@ import { nameColor, priceLabel } from "@/lib/subscriptions"
 import { cn } from "@/lib/utils"
 
 // Overview's Subscriptions tab, on cost, in one card: what each running one
-// comes to a month (a pie, by subscription); and what the renewals cost in
+// really came to a month over the last twelve, as paid, extra costs and
+// refunds counted (a pie, by subscription; at its price, before it's paid); and what the renewals cost in
 // each of the last twelve months, with what they come to a month and a year,
 // and this month's beside what it's expected to come to.
 
@@ -27,22 +28,31 @@ export function SubscriptionCosts({ list }: { list: SubscriptionList }) {
   const cur = ledger.currency
   const fmt = (v: number) => money(v, cur)
   const fmtTick = (v: number, compact: boolean) => (compact ? money(v, cur, true) : money(v, cur).replace(/[.,]00(?=\D*$)/, ""))
-  const running = useMemo(() => list.subscriptions.filter((s) => !s.ended_on && s.monthly != null), [list])
-  // One slice each (by name, should two share one), each its price spread over a month.
+  const running = useMemo(() => list.subscriptions.filter((s) => !s.ended_on && (s.cost != null || s.monthly != null)), [list])
+  // One slice each (by name, should two share one): what it really came to a month, or its price spread over one.
   const bySub = useMemo<GroupTotal[]>(() => {
     const out = new Map<string, GroupTotal>()
     for (const s of running) {
       const g = out.get(s.name) ?? { name: s.name, color: nameColor(s.name), total: 0, count: 0 }
-      g.total = Math.round((g.total + s.monthly!) * 100) / 100
+      g.total = Math.round((g.total + (s.cost?.monthly ?? s.monthly!)) * 100) / 100
       g.count++
       out.set(s.name, g)
     }
     return [...out.values()].sort((a, b) => b.total - a.total)
   }, [running])
+  // Its price, and what beyond it the last twelve months had: extra costs, refunds.
   const charged = (name: string) =>
     running
       .filter((s) => s.name === name)
-      .map(priceLabel)
+      .map((s) =>
+        [
+          priceLabel(s),
+          s.cost?.extra ? t("{amount} extra", { amount: fmt(s.cost.extra) }) : "",
+          s.cost?.refunded ? t("{amount} refunded", { amount: fmt(s.cost.refunded) }) : "",
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      )
       .join(" + ")
   const m = list.month
   const charts = running.length > 0 || !!m
@@ -60,7 +70,7 @@ export function SubscriptionCosts({ list }: { list: SubscriptionList }) {
       <div className="grid grid-cols-1 gap-x-10 gap-y-8 @min-[760px]:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
         {running.length > 0 && (
           <div className="min-w-0">
-            <h3 className="text-[13px] font-medium text-ink-2" title={t("Each one's price spread over a month: a yearly one counts a twelfth; another currency at today's rate.")}>
+            <h3 className="text-[13px] font-medium text-ink-2" title={t("What each one really came to a month over the last twelve months, as paid: extra costs counted, refunds taken off. One not paid yet, at its price.")}>
               {t("Monthly cost by subscription")}
             </h3>
             <div className="mt-3">

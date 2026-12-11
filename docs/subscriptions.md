@@ -65,7 +65,7 @@ Each subscription keeps one, as an entry does: who added it, who changed what, e
 ## Overview → Subscriptions
 
 - Those waiting to be confirmed first; then the others by when they renew next, or their renewals, paid and to come, along a timeline of days around today, or as a calendar of each month up to a year ahead.
-- In one card: what each one comes to a month and its share; what the renewals cost in each of the last 12 months against their average; what they come to a month and a year; and this month's so far beside what it's expected to come to once the rest renew.
+- In one card: what each one really came to a month over the last 12 months and its share (as paid: each renewal spread over its cycle, its extra costs counted, refunds taken off; one not paid yet at its price; hover it for its price, extra costs and refunds); what the renewals cost in each of the last 12 months against their average; what they come to a month and a year; and this month's so far beside what it's expected to come to once the rest renew.
 - A card floating over the top of the Spending, Agent and Settings pages shows those waiting to be confirmed (fold it to see under it; on Spending it starts folded, as their count). The Subscriptions tab and the sidebar count them.
 
 ## The Subscriptions page
