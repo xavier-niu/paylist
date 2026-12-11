@@ -4,34 +4,26 @@ import { t } from "@/lib/i18n"
 
 /**
  * A subscription renewal's refund, in its refund form: whether the
- * subscription ends with it (refund and cancel: today, whatever came back,
- * its planned renewals gone) or runs on (refund only, even all of it back),
- * and a line under it saying what that does. row and label are the form's
- * classes for a line and its name. Saved with refund and cancel, the form
- * asks again first (askRefundCancel).
+ * subscription runs on (refund only, even all of it back) or ends with it
+ * (refund and cancel: today, whatever came back, its planned renewals gone).
+ * row and label are the form's classes for a line and its name. Saved with
+ * refund and cancel, the form asks first, saying what that does
+ * (askRefundCancel).
  */
 export function RefundChoice({ cancel, onChange, row, label }: { cancel: boolean; onChange: (cancel: boolean) => void; row: string; label: string }) {
   return (
-    <>
-      <div className={row}>
-        <span className={label}>{t("Subscription")}</span>
-        <Segments
-          label={t("Subscription")}
-          value={cancel ? "cancel" : "only"}
-          onChange={(v) => onChange(v === "cancel")}
-          items={[
-            ["cancel", t("Refund and cancel")],
-            ["only", t("Refund only")],
-          ]}
-        />
-      </div>
-      <div className={row}>
-        <span />
-        <span role="status" className="-mt-1 px-1 text-[12.5px] text-pretty text-ink-2">
-          {cancel ? t("It ends today, and its planned renewals are removed.") : t("It keeps running, and renews as planned.")}
-        </span>
-      </div>
-    </>
+    <div className={row}>
+      <span className={label}>{t("Subscription")}</span>
+      <Segments
+        label={t("Subscription")}
+        value={cancel ? "cancel" : "only"}
+        onChange={(v) => onChange(v === "cancel")}
+        items={[
+          ["only", t("Refund only")],
+          ["cancel", t("Refund and cancel")],
+        ]}
+      />
+    </div>
   )
 }
 

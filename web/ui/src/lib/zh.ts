@@ -582,7 +582,6 @@ export const ZH: Record<string, string> = {
   "Go back": "返回",
   "It ends today, and its planned renewals are removed.": "它于今天终止，计划中的续订也会移除。",
   "Only if it stops now: one that runs until its next renewal and just won't renew is cancelled when that renewal comes up.": "仅在它现在就停止时使用：如果它会用到下次续订、只是不再续订，等那次续订出现时再取消。",
-  "It keeps running, and renews as planned.": "它继续进行，按计划续订。",
   "Refunded {amount} of {name}: it's cancelled.": "已退款 {name} 的 {amount}：已取消。",
   "Paid back in": "退款币种",
   "{amount} refunded": "已退款 {amount}",
