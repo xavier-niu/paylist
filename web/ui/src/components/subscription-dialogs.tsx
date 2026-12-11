@@ -357,7 +357,9 @@ export function SubscriptionDialog({
   const everyOk = Number.isInteger(everyN) && everyN >= 1 && everyN <= 366
   // When it renews next: a new one's, worked out from when it started; an existing one's, as it is (or as changed).
   const renewsNext = sub || exact ? next : started && everyOk ? renewsNextFrom(started, everyN, unit) : ""
-  const ready = name.trim() !== "" && Number.isFinite(n) && n >= 0 && Number.isInteger(everyN) && everyN >= 1 && everyN <= 366 && renewsNext !== ""
+  const valid = name.trim() !== "" && Number.isFinite(n) && n >= 0 && Number.isInteger(everyN) && everyN >= 1 && everyN <= 366 && renewsNext !== ""
+  // Required as well: its type, and what it's paid with (a card, or the balance).
+  const ready = valid && type !== "" && (!inLedger || card !== "")
   const ended = !!sub?.ended_on
   const fields = () => ({ name: name.trim(), amount: n, currency: cur, every: everyN, unit, ...(sub || exact ? { next_date: next } : {}), started_on: started, type, card, in_ledger: inLedger, note })
 
@@ -431,7 +433,7 @@ export function SubscriptionDialog({
 
   // The day of the month it renews on: kept while the date is, else the new date's day (as the server does).
   const anchor = !sub && !exact ? Number(started.slice(8, 10)) : !sub ? Number(next.slice(8, 10)) : next === sub.next_date && sub.anchor_day ? sub.anchor_day : Number(next.slice(8, 10))
-  const following = renewsNext && ready ? nextRenewal(renewsNext, everyN, unit, anchor) : ""
+  const following = renewsNext && valid ? nextRenewal(renewsNext, everyN, unit, anchor) : ""
   return (
     <Sheet bare={bare} open={open} onClose={onClose} asking={asking}>
       <form onSubmit={save} className="min-w-0">
@@ -445,7 +447,7 @@ export function SubscriptionDialog({
         <fieldset disabled={!canWrite} className="grid gap-0.5 px-7 pt-2 pb-5">
           <Line icon={<TypeIcon />} label={t("Name")} htmlFor="sub-name">
             <span className={cn("flex items-center px-2", box)}>
-              <input id="sub-name" autoFocus={!sub} value={name} onChange={(e) => setName(e.target.value)} maxLength={200} autoComplete="off" className="h-[34px] w-full min-w-0 bg-transparent text-[14px] font-medium outline-none placeholder:font-normal placeholder:text-muted-foreground" />
+              <input id="sub-name" autoFocus={!sub} value={name} onChange={(e) => setName(e.target.value)} maxLength={200} autoComplete="off" placeholder={t("Required")} className="h-[34px] w-full min-w-0 bg-transparent text-[14px] font-medium outline-none placeholder:font-normal placeholder:text-muted-foreground" />
             </span>
           </Line>
           <Line icon={<HashIcon />} label={t("Amount")} htmlFor="sub-amount">
@@ -518,14 +520,14 @@ export function SubscriptionDialog({
             </Hint>
           )}
           <Line icon={<ChevronDownCircleIcon />} label={t("Type")}>
-            <OptionSelect kind="type" label={t("Type")} placeholder={t("Empty")} value={type} options={options.types} onChange={setType} className={box} />
+            <OptionSelect kind="type" label={t("Type")} placeholder={t("Required")} value={type} options={options.types} onChange={setType} className={box} />
           </Line>
           {/* As the renewals': a card (each renewal an entry on it), or the balance at the end of the list (no entry). */}
           <Line icon={<CreditCardIcon />} label={t("Paid with")}>
             <OptionSelect
               kind="card"
               label={t("Paid with")}
-              placeholder={t("Empty")}
+              placeholder={t("Required")}
               value={inLedger ? card : ""}
               options={options.cards}
               onChange={(v) => {
