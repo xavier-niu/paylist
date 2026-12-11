@@ -522,6 +522,16 @@ func TestPrefs(t *testing.T) {
 	if p = decodeJSON[store.Prefs](t, e.do(t, c, "PUT", "/api/me/prefs", map[string]any{"renewal_order": "amount-desc"})); p.RenewalOrder != "amount-desc" || p.LedgerOrder != "amount-desc" {
 		t.Errorf("renewal order: %+v", p)
 	}
+	// The Subscriptions page's column widths: the columns known, within reason; kept as other prefs change; {} for their own again.
+	if p = decodeJSON[store.Prefs](t, e.do(t, c, "PUT", "/api/me/prefs", map[string]any{"renewal_columns": map[string]int{"type": 180, "amount": 5, "card": 9000, "name": 300, "status": 100}})); len(p.RenewalColumns) != 4 || p.RenewalColumns["type"] != 180 || p.RenewalColumns["amount"] != 20 || p.RenewalColumns["card"] != 800 || p.RenewalColumns["name"] != 300 {
+		t.Errorf("column widths: %+v", p.RenewalColumns)
+	}
+	if p = decodeJSON[store.Prefs](t, e.do(t, c, "PUT", "/api/me/prefs", map[string]any{"pace_against": "last"})); p.RenewalColumns["type"] != 180 {
+		t.Errorf("widths kept: %+v", p.RenewalColumns)
+	}
+	if p = decodeJSON[store.Prefs](t, e.do(t, c, "PUT", "/api/me/prefs", map[string]any{"renewal_columns": map[string]int{}})); p.RenewalColumns != nil {
+		t.Errorf("widths cleared: %+v", p.RenewalColumns)
+	}
 	if p = decodeJSON[store.Prefs](t, e.do(t, c, "PUT", "/api/me/prefs", map[string]any{"renewal_order": "sideways"})); p.RenewalOrder != "amount-desc" {
 		t.Errorf("a bad renewal order: %+v", p)
 	}

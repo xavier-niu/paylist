@@ -59,6 +59,18 @@ func (s *Server) handlePrefs(w http.ResponseWriter, r *http.Request) {
 	if req.PaceAgainst == "last" || req.PaceAgainst == "usual" {
 		p.PaceAgainst = req.PaceAgainst
 	}
+	// Given, the widths replace those kept: the columns known, each within reason; none, each its own again.
+	if req.RenewalColumns != nil {
+		p.RenewalColumns = nil
+		for k, w := range req.RenewalColumns {
+			if renewalColumns[k] {
+				if p.RenewalColumns == nil {
+					p.RenewalColumns = map[string]int{}
+				}
+				p.RenewalColumns[k] = min(max(w, minColumn), maxColumn)
+			}
+		}
+	}
 	p, err := s.opts.Store.UpdatePrefs(r.Context(), u.ID, p)
 	if err != nil {
 		s.internalError(w, err)
@@ -68,6 +80,11 @@ func (s *Server) handlePrefs(w http.ResponseWriter, r *http.Request) {
 }
 
 var currencyRe = regexp.MustCompile(`^[A-Z]{3}$`)
+
+// The Subscriptions page's columns that can be given a width, and how narrow and wide.
+var renewalColumns = map[string]bool{"name": true, "type": true, "amount": true, "cycle": true, "date": true, "card": true, "actions": true}
+
+const minColumn, maxColumn = 20, 800
 
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r.Context())

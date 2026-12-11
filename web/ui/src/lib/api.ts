@@ -51,6 +51,8 @@ export interface Prefs {
   ledger_id?: number
   /** How the Subscriptions page sorts a month, as ledger_order. */
   renewal_order?: LedgerOrder
+  /** The widths the user gave the Subscriptions page's columns; one left out has its own. */
+  renewal_columns?: Partial<Record<"name" | "type" | "amount" | "cycle" | "date" | "card" | "actions", number>>
   /** What Overview draws a month's running total against: the month before, or the usual month. */
   pace_against?: "last" | "usual"
 }

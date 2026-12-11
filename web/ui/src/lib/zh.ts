@@ -724,6 +724,8 @@ export const ZH: Record<string, string> = {
   "cycle|Monthly": "每月",
   "cycle|Yearly": "每年",
   "Cycle": "周期",
+  "Column width": "列宽",
+  "Drag to resize; double-click to fit": "拖动调整宽度；双击适应内容",
   "Yearly on {date}": "每年 {date}",
   "Every {n} years on {date}": "每 {n} 年的 {date}",
   "Monthly on the {nth}": "每月 {d} 日",

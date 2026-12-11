@@ -178,6 +178,59 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
   const monthPaid = useMemo(() => (table?.renewals ?? []).filter((r) => !r.skipped), [table])
   const monthTotal = useMemo(() => monthPaid.reduce((sum, r) => sum + (r.amount ?? 0), 0), [monthPaid])
   const subOf = (id: number) => subs?.find((s) => s.id === id)
+
+  // The columns' widths: each its own (the amount's wider beside what was paid in another currency; the name, what the
+  // others leave), or as the user gave it. Once the name has one, an empty column before the buttons takes what's left.
+  const tableRef = useRef<HTMLTableElement>(null)
+  const [widths, setWidths] = useState<Partial<Record<Col, number>>>(() => user.prefs.renewal_columns ?? {})
+  const widthsRef = useRef(widths)
+  widthsRef.current = widths
+  // The status icon's is its own, whatever was kept for it before it couldn't be given one.
+  const width = (k: Col): number | undefined => (k === "status" ? undefined : widths[k]) ?? (k === "amount" && rows?.some((r) => r.orig_currency) ? 200 : COL_WIDTH[k])
+  const filler = widths.name !== undefined
+  const setWidth = (k: Col, w: number) => {
+    const next = { ...widthsRef.current, [k]: Math.round(Math.min(Math.max(w, COL_MIN[k] ?? 60), k === "name" ? 800 : 480)) }
+    widthsRef.current = next
+    setWidths(next)
+    return next
+  }
+  const saveWidths = () => {
+    api.savePrefs({ renewal_columns: widthsRef.current }).then(
+      (prefs) => setUser({ ...user, prefs }),
+      (e) => toast.error((e as Error).message),
+    )
+  }
+  // As wide as its widest: each of its cells laid out on its own, at its natural width, out of sight.
+  const fit = (k: Col) => {
+    const table = tableRef.current
+    if (!table) return
+    const probe = document.createElement("table")
+    probe.className = "grid-table"
+    probe.style.cssText = "position:absolute;left:0;top:0;width:auto;table-layout:auto;visibility:hidden;pointer-events:none"
+    const body = document.createElement("tbody")
+    table.querySelectorAll<HTMLElement>(`[data-col="${k}"]`).forEach((cell) => {
+      const tr = document.createElement("tr")
+      const copy = cell.cloneNode(true) as HTMLElement
+      copy.querySelector("[data-grip]")?.remove()
+      // A field is as wide as it's told, not as what's in it: its text instead, dressed as it.
+      const fields = cell.querySelectorAll("input")
+      copy.querySelectorAll("input").forEach((input, i) => {
+        const text = document.createElement("span")
+        text.className = input.className
+        text.style.display = "inline-flex"
+        text.textContent = fields[i]?.value ?? ""
+        input.replaceWith(text)
+      })
+      tr.appendChild(copy)
+      body.appendChild(tr)
+    })
+    probe.appendChild(body)
+    table.parentElement!.appendChild(probe)
+    const w = probe.getBoundingClientRect().width
+    probe.remove()
+    setWidth(k, Math.ceil(w) + 2)
+    saveWidths()
+  }
   // On a cancelled subscription's latest paid renewal: when it ends, or ended. On a line of its own (cap), or after the status.
   const endNote = (r: Row, cap = false) => {
     const sub = subOf(r.subscription_id)
@@ -482,48 +535,55 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
           {/* The table, from tablets up */}
           <div className="card mt-3 hidden overflow-x-auto px-2 pt-1 pb-1 md:block">
             {/* Fixed columns: a long name or note is cut short, not the dates beside it. */}
-            <table className="grid-table min-w-[1000px] table-fixed">
+            {/* The name, left to fill, is at least NAME_MIN: the table scrolls before it's narrower. */}
+            <table ref={tableRef} className="grid-table table-fixed" style={{ minWidth: COLS.reduce((sum, k) => sum + (width(k) ?? NAME_MIN), 0) }}>
               <colgroup>
-                <col style={{ width: 40 }} />
-                <col />
-                <col style={{ width: 130 }} />
-                {/* Wider when an amount has what was paid in another currency beside it. */}
-                <col style={{ width: rows?.some((r) => r.orig_currency) ? 200 : 130 }} />
-                <col style={{ width: 120 }} />
-                <col style={{ width: 110 }} />
-                <col style={{ width: 120 }} />
-                <col style={{ width: 140 }} />
+                {COLS.map((k) => (
+                  <Fragment key={k}>
+                    {k === "actions" && filler && <col />}
+                    <col style={{ width: width(k) }} />
+                  </Fragment>
+                ))}
               </colgroup>
               <thead>
-                <tr>
-                  <th className="!px-0">
-                    <span className="sr-only">{t("Status")}</span>
-                  </th>
-                  <th className="!pl-3">{t("Subscription")}</th>
-                  <th>{t("Type")}</th>
-                  <th className="!text-right">
-                    {t("Amount")} <span className="text-muted-foreground">{currencySymbol(currency)}</span>
-                  </th>
-                  <th>{t("Cycle")}</th>
-                  <th>{t("Paid on")}</th>
-                  <th>{t("Paid with")}</th>
-                  <th>
-                    <span className="sr-only">{t("Actions")}</span>
-                  </th>
+                {/* The columns' edges shown while the pointer is on the header row. */}
+                <tr className="group/head">
+                  {COLS.map((k, i) => (
+                    <Fragment key={k}>
+                      {k === "actions" && filler && <th />}
+                      {/* Its edge dragged for another width, or the name double-clicked to fit the widest; kept with the account. */}
+                      <th
+                        data-col={k}
+                        className={cn("relative select-none", k === "status" && "!px-0", k === "name" && "!pl-3", k === "amount" && "!text-right")}
+                        onDoubleClick={k === "status" ? undefined : () => fit(k)}
+                      >
+                        {k === "amount" ? (
+                          <>
+                            {t("Amount")} <span className="text-muted-foreground">{currencySymbol(currency)}</span>
+                          </>
+                        ) : k === "status" || k === "actions" ? (
+                          <span className="sr-only">{k === "status" ? t("Status") : t("Actions")}</span>
+                        ) : (
+                          { name: t("Subscription"), type: t("Type"), cycle: t("Cycle"), date: t("Paid on"), card: t("Paid with") }[k]
+                        )}
+                        {k !== "status" && <ColGrip last={i === COLS.length - 1} onChange={(w) => setWidth(k, w)} onDone={saveWidths} onFit={() => fit(k)} />}
+                      </th>
+                    </Fragment>
+                  ))}
                 </tr>
               </thead>
               <tbody>
-                {rows === null && <SkeletonRows />}
+                {rows === null && <SkeletonRows filler={filler} />}
                 {rows?.map((r, i) => {
                   const day = dayOf(r)
                   // The day greyed when the row above shows it already (one cancelled shows none).
                   const faded = byDay && i > 0 && dayOf(rows[i - 1]) === day && rows[i - 1].pending !== "ended"
                   return (
                     <tr key={r.id} className={cn("row group/row", (r.skipped || r.pending) && "text-muted-foreground")}>
-                      <td className="!px-0 text-center">{statusIcon(r)}</td>
-                      <td className="pl-0">{nameCell(r)}</td>
-                      <td className="px-3">{r.type && <Tag name={r.type} color={color(r.type)} className="!bg-transparent !px-0 !shadow-none" />}</td>
-                      <td>
+                      <td data-col="status" className="!px-0 text-center">{statusIcon(r)}</td>
+                      <td data-col="name" className="pl-0">{nameCell(r)}</td>
+                      <td data-col="type" className="px-3">{r.type && <Tag name={r.type} color={color(r.type)} className="!bg-transparent !px-0 !shadow-none" />}</td>
+                      <td data-col="amount">
                         {r.skipped || r.amount == null ? (
                           <span className="block px-3 text-right">—</span>
                         ) : r.refunded ? (
@@ -552,8 +612,8 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
                         )}
                       </td>
                       {/* How often its subscription renews: Weekly, Monthly, Every 3 months. */}
-                      <td className="px-3 text-[13px] text-ink-2">{subOf(r.subscription_id) && <span className="block truncate">{cycleName(subOf(r.subscription_id)!)}</span>}</td>
-                      <td>
+                      <td data-col="cycle" className="px-3 text-[13px] text-ink-2">{subOf(r.subscription_id) && <span className="block truncate">{cycleName(subOf(r.subscription_id)!)}</span>}</td>
+                      <td data-col="date">
                         {r.pending === "ended" ? (
                           <span className={cn("block", canWrite ? "px-2" : "px-3")}>—</span>
                         ) : editable(r) ? (
@@ -564,7 +624,7 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
                           </span>
                         )}
                       </td>
-                      <td className="px-3">
+                      <td data-col="card" className="px-3">
                         {byBalance(r) ? (
                           <span className="flex items-center gap-1.5 text-ink-2" title={t("Not shown in Spending.")}>
                             <WalletIcon aria-hidden="true" className="size-3.5 shrink-0 opacity-70" />
@@ -574,7 +634,8 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
                           r.card && <Tag name={r.card} color={optionColor(options, "card", r.card)} className="!bg-transparent !px-0 !shadow-none" />
                         )}
                       </td>
-                      <td className="pr-2">{actionsCell(r)}</td>
+                      {filler && <td />}
+                      <td data-col="actions" className="pr-2">{actionsCell(r)}</td>
                     </tr>
                   )
                 })}
@@ -587,7 +648,7 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
                       {toCome > 0 && <span className="text-muted-foreground"> · {t("{amount} to come", { amount: money(toCome, currency) })}</span>}
                     </td>
                     <td className="px-3 text-right text-[14px] font-semibold tabular-nums">{money(total, currency)}</td>
-                    <td colSpan={4} />
+                    <td colSpan={filler ? 5 : 4} />
                   </tr>
                 </tfoot>
               )}
@@ -677,8 +738,81 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
   )
 }
 
+/**
+ * The table's columns, each but the status icon's can be given a width; their own widths
+ * (the name, none: it takes what's left), and the narrowest each can be
+ * (60 unless said). None is wider than 480, the name 800.
+ */
+const COLS = ["status", "name", "type", "amount", "cycle", "date", "card", "actions"] as const
+type Col = (typeof COLS)[number]
+const COL_WIDTH: Record<Col, number | undefined> = { status: 40, name: undefined, type: 130, amount: 130, cycle: 120, date: 110, card: 120, actions: 140 }
+const COL_MIN: Partial<Record<Col, number>> = { actions: 40, name: 120 }
+const NAME_MIN = 210
+
+/**
+ * A column's right edge, a line in its header shown with every other while
+ * the pointer is on the header row (group/head), to drag for another width
+ * (or ← → once focused); onDone once let go, to keep it.
+ * Double-clicked, onFit: as wide as its widest. The last column's sits
+ * inside the table, not past it.
+ */
+function ColGrip({ last, onChange, onDone, onFit }: { last?: boolean; onChange: (w: number) => void; onDone: () => void; onFit: () => void }) {
+  const from = useRef<{ x: number; w: number; moved: boolean } | null>(null)
+  const [dragging, setDragging] = useState(false)
+  // The column's width as it's laid out: the name, left to fill, has no other.
+  const measure = (el: HTMLElement) => el.parentElement!.getBoundingClientRect().width
+  return (
+    <span
+      data-grip
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={t("Column width")}
+      title={t("Drag to resize; double-click to fit")}
+      tabIndex={0}
+      data-dragging={dragging || undefined}
+      className={cn(
+        "absolute top-0 z-10 h-full w-2 cursor-col-resize touch-none outline-none",
+        "after:absolute after:inset-y-2.5 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-rule-2 after:opacity-0 after:transition-[opacity,background-color]",
+        "group-hover/head:after:opacity-100 hover:after:bg-ink-2 focus-visible:after:bg-blue focus-visible:after:opacity-100 data-dragging:after:bg-ink-2 data-dragging:after:opacity-100",
+        last ? "right-0" : "-right-1",
+      )}
+      onPointerDown={(e) => {
+        e.preventDefault()
+        e.currentTarget.setPointerCapture(e.pointerId)
+        from.current = { x: e.clientX, w: measure(e.currentTarget), moved: false }
+        setDragging(true)
+      }}
+      onPointerMove={(e) => {
+        if (!from.current || e.clientX === from.current.x) return
+        from.current.moved = true
+        onChange(from.current.w + e.clientX - from.current.x)
+      }}
+      onPointerUp={() => {
+        const moved = from.current?.moved
+        from.current = null
+        setDragging(false)
+        if (moved) onDone()
+      }}
+      onPointerCancel={() => {
+        from.current = null
+        setDragging(false)
+      }}
+      onDoubleClick={(e) => {
+        e.stopPropagation()
+        onFit()
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
+        e.preventDefault()
+        onChange(measure(e.currentTarget) + (e.key === "ArrowRight" ? 10 : -10))
+      }}
+      onKeyUp={(e) => (e.key === "ArrowLeft" || e.key === "ArrowRight") && onDone()}
+    />
+  )
+}
+
 /** Rows in the table's shape while the month loads. */
-function SkeletonRows() {
+function SkeletonRows({ filler }: { filler: boolean }) {
   return (
     <>
       {[55, 40, 62, 48, 36].map((w, i) => (
@@ -704,6 +838,7 @@ function SkeletonRows() {
           <td className="px-3">
             <Skeleton className="w-16" />
           </td>
+          {filler && <td />}
           <td className="px-3">
             <Skeleton className="w-24" />
           </td>

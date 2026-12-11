@@ -41,6 +41,10 @@ type Prefs struct {
 	LedgerID int64 `json:"ledger_id,omitempty"`
 	// RenewalOrder is how the Subscriptions page sorts a month, as LedgerOrder.
 	RenewalOrder string `json:"renewal_order"`
+	// RenewalColumns are the widths, in pixels, the user gave the
+	// Subscriptions page's columns (name, type, amount, cycle, date, card,
+	// actions); a column left out has its own.
+	RenewalColumns map[string]int `json:"renewal_columns,omitempty"`
 	// PaceAgainst is what Overview draws a month's running total against:
 	// "last" (the month before) or "usual" (the usual month).
 	PaceAgainst string `json:"pace_against"`

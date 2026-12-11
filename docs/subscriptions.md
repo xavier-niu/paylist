@@ -72,6 +72,7 @@ A month's renewals, as Spending lists a month's entries (‹ › or the month's 
 - which subscription, its type, what it came to (and in another currency), how often it renews (*Weekly*, *Monthly*, *Every 3 months*), when it was paid, what it was paid with, and whether it was paid, skipped or an extra cost (an icon before its name; hover it for what it says), with the month's total;
 - the month's renewals still to come: *Planned* (with *Renew* on each subscription's next one, to pay it early) or *To confirm* (with *Confirm*, once their day has come), and what they'll come to;
 - Spending's toolbar: filter, sort (with its own default), search, export the month as CSV, refund, and add a new subscription.
+- **Column widths**: drag a column's edge for another width (or focus it and use ← →), or double-click its name to fit its widest. Every column but the status icon's can be resized; with the pointer on the header row, a line marks each column's edge. Until the name is given a width, it takes what's left. The widths are kept with your account, on every device.
 
 ## Reminders and turning them off
 
