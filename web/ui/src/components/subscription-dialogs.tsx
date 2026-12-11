@@ -9,9 +9,10 @@ import { SubscriptionHistory } from "@/components/subscription-history"
 import { parseAmount, settleAmount } from "@/lib/amount"
 import { useConfirm } from "@/components/confirm"
 import { ChoiceSelect, OptionSelect } from "@/components/option-select"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
-import { api, currencySymbol, dateLabel, money, today, type CycleUnit, type FxRate, type Entry, type LedgerRenewal, type Renewal, type Subscription } from "@/lib/api"
+import { api, currencySymbol, dateLabel, money, monthName, today, type CycleUnit, type FxRate, type Entry, type LedgerRenewal, type Renewal, type Subscription } from "@/lib/api"
 import { CURRENCIES } from "@/lib/currencies"
 import { Sum } from "@/lib/money"
 import { t, tn } from "@/lib/i18n"
@@ -191,15 +192,6 @@ export async function resumeSubscription(sub: Subscription, next: string, done: 
 /** Whether a paid renewal's row stands for its subscription, to cancel it or resume it from: its latest paid. */
 export const latestPaid = (sub: Subscription, r: Pick<Renewal, "skipped" | "date" | "extra_of">) => !r.skipped && !r.extra_of && !!r.date && r.date === sub.last_paid
 
-/** A date worked out, not typed: shown in a field's place, greyed. */
-function ReadOnlyDate({ date }: { date: string }) {
-  return (
-    <span className="flex h-[34px] min-w-0 items-center rounded-[8px] bg-wash px-2 text-[14px] text-ink-2 tabular-nums" aria-readonly>
-      <span className="truncate">{date ? dateLabel(date, { weekday: "short", month: "short", day: "numeric", year: "numeric" }) : "—"}</span>
-    </span>
-  )
-}
-
 /** A form's dialog; bare, the form alone, in a dialog around it. */
 function Sheet({ bare, open, onClose, asking, children }: { bare?: boolean; open: boolean; onClose: () => void; asking: ReactNode; children: ReactNode }) {
   if (bare)
@@ -336,11 +328,8 @@ export function SubscriptionDialog({
   const [every, setEvery] = useState("1")
   const [unit, setUnit] = useState<CycleUnit>("month")
   const [next, setNext] = useState("")
-  // The day it started, kept; a new one's next renewal is worked out from it (unless given exactly).
+  // The day it started, kept; a new one's next renewal is worked out from it: a cycle on.
   const [started, setStarted] = useState("")
-  // When it renews next: worked out (a new one's from when it started, an
-  // existing one's as Paylist keeps it), or a date given exactly.
-  const [exact, setExact] = useState(false)
   const [type, setType] = useState("")
   const [card, setCard] = useState("")
   const [inLedger, setInLedger] = useState(true)
@@ -359,7 +348,6 @@ export function SubscriptionDialog({
     setUnit(sub?.unit ?? "month")
     setNext(sub?.next_date ?? "")
     setStarted(sub ? (sub.started_on ?? "") : today())
-    setExact(false)
     setType(sub?.type ?? "")
     setCard(sub?.card ?? "")
     setInLedger(sub?.in_ledger ?? true)
@@ -382,12 +370,12 @@ export function SubscriptionDialog({
   const everyN = Number(every)
   const everyOk = Number.isInteger(everyN) && everyN >= 1 && everyN <= 366
   // When it renews next: a new one's, worked out from when it started; an existing one's, as it is (or as changed).
-  const renewsNext = sub || exact ? next : started && everyOk ? renewsNextFrom(started, everyN, unit) : ""
+  const renewsNext = sub ? next : started && everyOk ? renewsNextFrom(started, everyN, unit) : ""
   const valid = name.trim() !== "" && Number.isFinite(n) && n >= 0 && Number.isInteger(everyN) && everyN >= 1 && everyN <= 366 && renewsNext !== ""
   // Required as well: its type, and what it's paid with (a card, or the balance).
   const ready = valid && type !== "" && (!inLedger || card !== "")
   const ended = !!sub?.ended_on
-  const fields = () => ({ name: name.trim(), amount: n, currency: cur, every: everyN, unit, ...(sub || exact ? { next_date: next } : {}), started_on: started, type, card, in_ledger: inLedger, note })
+  const fields = () => ({ name: name.trim(), amount: n, currency: cur, every: everyN, unit, ...(sub ? { next_date: next } : {}), started_on: started, type, card, in_ledger: inLedger, note })
 
   const run = async (what: () => Promise<unknown>, done: string) => {
     setBusy(true)
@@ -458,7 +446,7 @@ export function SubscriptionDialog({
   }
 
   // The day of the month it renews on: kept while the date is, else the new date's day (as the server does).
-  const anchor = !sub && !exact ? Number(started.slice(8, 10)) : !sub ? Number(next.slice(8, 10)) : next === sub.next_date && sub.anchor_day ? sub.anchor_day : Number(next.slice(8, 10))
+  const anchor = !sub ? Number(started.slice(8, 10)) : next === sub.next_date && sub.anchor_day ? sub.anchor_day : Number(next.slice(8, 10))
   const following = renewsNext && valid ? nextRenewal(renewsNext, everyN, unit, anchor) : ""
   return (
     <Sheet bare={bare} open={open} onClose={onClose} asking={asking}>
@@ -507,47 +495,25 @@ export function SubscriptionDialog({
               onChange={setStarted}
               label={t("Started on")}
               max={today()}
-              clearable={!!sub || exact}
+              clearable={!!sub}
               placeholder={t("Not known")}
               className={cn("h-[34px] px-2 text-[14px]", box)}
             />
           </Line>
-          {!ended && (
-            <div className={row}>
-              <span />
-              <Segments
-                label={t("When it renews next")}
-                value={exact ? "exact" : "estimate"}
-                onChange={(v) => {
-                  // To exact: from the date as it was worked out, to change from there.
-                  if (v === "exact" && renewsNext) setNext(renewsNext)
-                  if (v === "estimate" && sub) setNext(sub.next_date)
-                  setExact(v === "exact")
-                }}
-                items={[
-                  ["estimate", t("Estimate")],
-                  ["exact", t("Exact date")],
-                ]}
-              />
-            </div>
-          )}
-          <Line icon={<RepeatIcon />} label={exact || ended || sub ? t("Renews next") : t("Est. renews next")}>
-            {exact || ended ? (
-              // Given exactly; or, cancelled, the day it's to renew when resumed.
+          {/* A new one renews a cycle on from when it started; an existing one's next renewal (a cancelled one's, when
+              resumed) is put right here. */}
+          {sub ? (
+            <Line icon={<RepeatIcon />} label={t("Renews next")}>
               <DatePicker value={next} onChange={setNext} label={t("Renews next")} className={cn("h-[34px] px-2 text-[14px]", box)} />
-            ) : (
-              // Worked out, not typed: from when it started and the cycle, or as it stands.
-              <ReadOnlyDate date={renewsNext} />
-            )}
-          </Line>
+            </Line>
+          ) : (
+            renewsNext && <Hint id="sub-next">{t("Renews next on {date}.", { date: dateLabel(renewsNext) })}</Hint>
+          )}
           {following && (
             <Hint id="sub-following">
               {cycleLabel({ every: everyN, unit, next_date: renewsNext, anchor_day: anchor })} · {t("then {date}", { date: dateLabel(following) })}
             </Hint>
           )}
-          <Line icon={<ChevronDownCircleIcon />} label={t("Type")}>
-            <OptionSelect kind="type" label={t("Type")} placeholder={t("Required")} value={type} options={options.types} onChange={setType} className={box} />
-          </Line>
           {/* As the renewals': a card (each renewal an entry on it), or the balance at the end of the list (no entry). */}
           <Line icon={<CreditCardIcon />} label={t("Paid with")}>
             <OptionSelect
@@ -563,6 +529,9 @@ export function SubscriptionDialog({
               extra={{ label: t("Balance"), picked: !inLedger, onPick: () => setInLedger(false) }}
               className={box}
             />
+          </Line>
+          <Line icon={<ChevronDownCircleIcon />} label={t("Type")}>
+            <OptionSelect kind="type" label={t("Type")} placeholder={t("Required")} value={type} options={options.types} onChange={setType} className={box} />
           </Line>
           <Line icon={<StickyNoteIcon />} label={t("Note")} htmlFor="sub-note">
             <span className={cn("flex items-center px-2", box)}>
@@ -676,53 +645,133 @@ export function RenewDialog({
   const [inLedger, setInLedger] = useState(true)
   const [type, setType] = useState("")
   const [card, setCard] = useState("")
-  const [next, setNext] = useState("")
-  // When it renews after: worked out from the day it was due and how often it renews, or a date given exactly.
-  const [exact, setExact] = useState(false)
+  // When the cycle it pays for started: the day it was due (paid early too), unless it really started another.
+  const [start, setStart] = useState("")
   // Without a rate for its currency: what it came to in the ledger's, typed.
   const [inLedgerCur, setInLedgerCur] = useState("")
   const [busy, setBusy] = useState<"confirm" | null>(null)
+  // An extra cost of the last cycle billed with it (calls past last cycle's allowance): the last cycle's renewal, and
+  // what it came to, how it was paid, what for.
+  const [last, setLast] = useState<LedgerRenewal | null>(null)
+  const [withExtra, setWithExtra] = useState(false)
+  const [extraAmount, setExtraAmount] = useState("")
+  const [extraInLedger, setExtraInLedger] = useState(true)
+  const [extraCard, setExtraCard] = useState("")
+  const [extraNote, setExtraNote] = useState("")
+  // The currencies paid in: the renewal's (the subscription's, unless another is picked), and the extra's (the last
+  // renewal's); without a rate for the extra's, what it came to in the ledger's, typed.
+  const [cur, setCur] = useState(ledger.currency)
+  const [extraCur, setExtraCur] = useState(ledger.currency)
+  const [extraInLedgerCur, setExtraInLedgerCur] = useState("")
+  useEffect(() => {
+    setLast(null)
+    if (!sub?.last_paid) return
+    let live = true
+    api.ledgerRenewals({ subscription: sub.id }).then(
+      ({ renewals }) => {
+        if (!live) return
+        const l = renewals.find((x) => !x.skipped && !x.extra_of) ?? null
+        setLast(l)
+        setExtraCur(l?.orig_currency || ledger.currency)
+      },
+      () => {},
+    )
+    return () => {
+      live = false
+    }
+  }, [sub, ledger.currency])
   useEffect(() => {
     if (!sub) return
     setInLedgerCur("")
-    // Paid on the day it was due, unless that hasn't come yet: then today, paid early.
-    setDate(sub.next_date > today() ? today() : sub.next_date)
+    setWithExtra(false)
+    setExtraAmount("")
+    setExtraNote("")
+    setExtraInLedgerCur("")
+    setCur(sub.currency)
+    // Paid today. Early, its cycle still starts the day it was due; late, it starts today.
+    setDate(today())
     setAmount(sub.amount.toFixed(2))
     setInLedger(sub.in_ledger)
     setType(sub.type)
     setCard(sub.card)
-    setNext(sub.following ?? "")
-    setExact(false)
+    setStart(sub.next_date < today() ? today() : sub.next_date)
   }, [sub])
 
-  const cur = sub?.currency ?? ledger.currency
   const foreign = cur !== ledger.currency
   const fx = useRate(open, cur, ledger.currency, date)
   const typed = parseAmount(amount)
   const noRate = foreign && !!fx?.error
   const n = !foreign ? typed : fx?.rate && Number.isFinite(typed) ? Math.round(typed * fx.rate.rate * 100) / 100 : noRate ? parseAmount(inLedgerCur) : NaN
-  const ready = !!sub && Number.isFinite(n) && n >= 0 && date !== "" && next !== "" && next > sub.next_date
+  // What it costs from now on, in the subscription's currency, as the server takes it: paid in that (or, the
+  // subscription in the ledger's, in any, converted); paid in another, its price stays.
+  const price = !sub ? NaN : cur === sub.currency ? typed : sub.currency === ledger.currency ? n : sub.amount
+  // The extra, converted at the renewal day's rate; without one, what it came to in the ledger's, typed.
+  const extraForeign = extraCur !== ledger.currency
+  const extraFx = useRate(open && withExtra, extraCur, ledger.currency, date)
+  const extraTyped = parseAmount(extraAmount)
+  const extraNoRate = extraForeign && !!extraFx?.error
+  const extraN = !extraForeign
+    ? extraTyped
+    : extraFx?.rate && Number.isFinite(extraTyped)
+      ? Math.round(extraTyped * extraFx.rate.rate * 100) / 100
+      : extraNoRate
+        ? parseAmount(extraInLedgerCur)
+        : NaN
+  const extraReady = !withExtra || (Number.isFinite(extraN) && extraN > 0 && (!extraForeign || (Number.isFinite(extraTyped) && extraTyped > 0)))
+  // Where it goes: onto the last cycle's renewal, paid as that was (on a card, in the month it was paid); else its own.
+  const extraOnto =
+    !!last && extraInLedger === !!last.entry_id && (!extraInLedger || extraCard === last.card) && (extraForeign ? extraCur : "") === (last.orig_currency || "") && (!extraInLedger || last.date?.slice(0, 7) === date.slice(0, 7))
+  // It renews next a cycle after its start: on the day it was due, as worked out; another day, on that day from then on.
+  const moved = !!sub && start !== "" && start !== sub.next_date
+  const anchor = moved ? Number(start.slice(8, 10)) : sub?.anchor_day
+  const next = !sub || !start ? "" : moved ? nextRenewal(start, sub.every, sub.unit, anchor) : (sub.following ?? "")
+  const ready = !!sub && Number.isFinite(n) && n >= 0 && date !== "" && next !== "" && next > sub.next_date && extraReady
 
   const finish = async () => {
     if (!sub) return
     setBusy("confirm")
+    const lastWas = last
     try {
-      const res = await api.renew(
-        sub.id,
-        { date, amount: n, ...(foreign ? { orig_amount: typed, orig_currency: cur } : {}), in_ledger: inLedger, type, card, ...(exact ? { next_date: next } : {}) },
-      )
+      const res = await api.renew(sub.id, {
+        date,
+        amount: n,
+        ...(foreign ? { orig_amount: typed, orig_currency: cur } : {}),
+        in_ledger: inLedger,
+        type,
+        card,
+        ...(moved ? { cycle_start: start } : {}),
+        ...(withExtra && last
+          ? { extra: { amount: extraN, ...(extraForeign ? { orig_amount: extraTyped, orig_currency: extraCur } : {}), in_ledger: extraInLedger, ...(extraInLedger ? { card: extraCard } : {}), note: extraNote.trim() } }
+          : {}),
+      })
       const msg = t("Confirmed {name}; it renews next on {date}.", { name: sub.name, date: dateLabel(res.subscription.next_date) })
       toast.success(msg, {
         action: {
           label: t("Undo"),
           onClick: () => {
-            api.undoRenewal(sub.id, res.renewal.id).then(
-              () => {
-                bumpTable()
-                onDone()
-              },
-              (e) => toast.error((e as Error).message),
-            )
+            // Its extra too: one of its own removed; one onto the last cycle's renewal, that put back as it was.
+            const x = res.extra
+            api
+              .undoRenewal(sub.id, res.renewal.id)
+              .then(async () => {
+                if (!x) return
+                if (x.id !== lastWas?.id) {
+                  await api.undoRenewal(sub.id, x.id)
+                  return
+                }
+                await api.updateRenewal(sub.id, lastWas.id, {
+                  amount: lastWas.amount,
+                  ...(lastWas.orig_currency ? { orig_amount: lastWas.orig_amount, orig_currency: lastWas.orig_currency } : {}),
+                  note: lastWas.note ?? "",
+                })
+              })
+              .then(
+                () => {
+                  bumpTable()
+                  onDone()
+                },
+                (e) => toast.error((e as Error).message),
+              )
           },
         },
       })
@@ -751,13 +800,29 @@ export function RenewDialog({
       onClose,
     )
 
-  const note = sub ? shortMonthNote(sub, next) : ""
+  const note = sub ? shortMonthNote({ unit: sub.unit, anchor_day: anchor ?? 0 }, next) : ""
   return (
     <Sheet bare={bare} open={open} onClose={onClose} asking={asking}>
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          if (ready && !busy) void finish()
+          if (!ready || busy) return
+          // Last cycle's extra as an entry of its own (on a card, a month on): asked first, saying where it goes.
+          if (withExtra && last && extraInLedger && !extraOnto) {
+            ask({
+              title: t("Add last cycle's extra cost as a new entry?"),
+              body: t("It's part of the cycle that renewed on {date}, but it goes into Spending as a new entry on {day}, the day it was paid. Change or remove it there, or from its row on the Subscriptions page.", {
+                date: dateLabel(last.date ?? last.due_date),
+                day: dateLabel(date),
+              }),
+              action: t("Confirm"),
+              dismiss: t("Go back"),
+              tone: "default",
+              run: finish,
+            })
+            return
+          }
+          void finish()
         }}
         className="min-w-0"
       >
@@ -775,13 +840,31 @@ export function RenewDialog({
           <Line icon={<CalendarIcon />} label={t("Paid on")}>
             <DatePicker value={date} onChange={setDate} label={t("Paid on")} className={cn("h-[34px] px-2 text-[14px]", box)} />
           </Line>
-          {sub && date !== "" && date < sub.next_date && <Hint>{t("Paid early: the next renewal still counts from {date}, the day it was due.", { date: dateLabel(sub.next_date) })}</Hint>}
+          <Line icon={<RepeatIcon />} label={t("Cycle starts")}>
+            <DatePicker value={start} onChange={setStart} label={t("Cycle starts")} className={cn("h-[34px] px-2 text-[14px]", box)} />
+          </Line>
+          {next && (
+            <Hint id="renew-next" tone={next <= (sub?.next_date ?? "") ? "red" : undefined}>
+              {next <= (sub?.next_date ?? "") ? t("It renews next after {date}, the renewal confirmed: pick a later start.", { date: dateLabel(sub!.next_date) }) : t("Renews next on {date}.", { date: dateLabel(next) })}
+              {note && " " + note}
+            </Hint>
+          )}
           <Line icon={<HashIcon />} label={t("Amount")} htmlFor="renew-amount">
             <span className={cn("flex items-center gap-1.5 px-2", box)}>
               <span className="text-muted-foreground">{currencySymbol(cur)}</span>
               <input id="renew-amount" autoFocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} onBlur={() => setAmount(settleAmount)} placeholder="0.00" className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
               <Sum text={amount} />
             </span>
+          </Line>
+          <Line icon={<CoinsIcon />} label={t("Currency")}>
+            <ChoiceSelect
+              id="renew-currency"
+              value={cur}
+              choices={[...new Set([sub?.currency ?? ledger.currency, ledger.currency, ...CURRENCIES])]}
+              onChange={setCur}
+              label={t("Currency")}
+              className={cn("h-[34px] w-fit cursor-pointer px-2 text-left text-[14px]", box)}
+            />
           </Line>
           {foreign && (
             <Hint id="renew-converted" tone={fx?.error ? "red" : undefined}>
@@ -801,7 +884,7 @@ export function RenewDialog({
               </span>
             </Line>
           )}
-          {sub && Number.isFinite(typed) && Math.round(typed * 100) !== Math.round(sub.amount * 100) && <Hint>{t("It costs this from now on.")}</Hint>}
+          {sub && Number.isFinite(price) && Math.round(price * 100) !== Math.round(sub.amount * 100) && <Hint>{t("It costs this from now on.")}</Hint>}
           {/* As Change renewal's: a card (an entry in the ledger, with its type), or the balance at the end of the list (none). */}
           <Line icon={<CreditCardIcon />} label={t("Paid with")}>
             <OptionSelect
@@ -823,31 +906,85 @@ export function RenewDialog({
               <OptionSelect kind="type" label={t("Type")} placeholder={t("Empty")} value={type} options={options.types} onChange={setType} className={box} />
             </Line>
           )}
-          <div className={row}>
-            <span />
-            <Segments
-              label={t("When it renews next")}
-              value={exact ? "exact" : "estimate"}
-              onChange={(v) => {
-                // Back to the estimate: the date as worked out.
-                if (v === "estimate" && sub) setNext(sub.following ?? "")
-                setExact(v === "exact")
-              }}
-              items={[
-                ["estimate", t("Estimate")],
-                ["exact", t("Exact date")],
-              ]}
-            />
-          </div>
-          <Line icon={<RepeatIcon />} label={exact ? t("Renews next") : t("Est. renews next")}>
-            {exact ? (
-              <DatePicker value={next} onChange={setNext} label={t("Renews next")} min={sub?.next_date} className={cn("h-[34px] px-2 text-[14px]", box)} />
-            ) : (
-              // Worked out: a cycle on from the day it was due, not the day it was paid.
-              <ReadOnlyDate date={next} />
-            )}
-          </Line>
-          {note && <Hint>{note}</Hint>}
+          {/* Billed with it: what the last cycle came to beyond itself, recorded as that cycle's. */}
+          {last && (
+            <div className={row}>
+              <span />
+              <label className="flex cursor-pointer items-center gap-2 px-1 py-1.5 text-[13.5px]">
+                <Checkbox
+                  checked={withExtra}
+                  onCheckedChange={(c) => {
+                    setWithExtra(!!c)
+                    // Paid as this renewal is, until said otherwise.
+                    if (c) {
+                      setExtraInLedger(inLedger)
+                      setExtraCard(card)
+                    }
+                  }}
+                />
+                {t("Extra cost from last cycle")}
+              </label>
+            </div>
+          )}
+          {last && withExtra && (
+            <>
+              <Line icon={<PlusIcon />} label={t("Extra cost")} htmlFor="renew-extra-amount">
+                <span className={cn("flex items-center gap-1.5 px-2", box)}>
+                  <span className="text-muted-foreground">{currencySymbol(extraCur)}</span>
+                  <input id="renew-extra-amount" autoFocus inputMode="decimal" value={extraAmount} onChange={(e) => setExtraAmount(e.target.value)} onBlur={() => setExtraAmount(settleAmount)} placeholder="0.00" className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
+                  <Sum text={extraAmount} />
+                </span>
+              </Line>
+              <Line icon={<CoinsIcon />} label={t("Currency")}>
+                <ChoiceSelect
+                  id="renew-extra-currency"
+                  value={extraCur}
+                  choices={[...new Set([ledger.currency, ...(last.orig_currency ? [last.orig_currency] : []), ...(cur !== ledger.currency ? [cur] : []), ...CURRENCIES])]}
+                  onChange={setExtraCur}
+                  label={t("Currency")}
+                  className={cn("h-[34px] w-fit cursor-pointer px-2 text-left text-[14px]", box)}
+                />
+              </Line>
+              {extraForeign && (
+                <Hint id="renew-extra-converted" tone={extraFx?.error ? "red" : undefined}>
+                  {!extraFx
+                    ? t("Getting the rate…")
+                    : extraFx.error
+                      ? extraFx.error
+                      : (Number.isFinite(extraN) ? "≈ " + money(extraN, ledger.currency) + " · " : "") + t("1 {from} = {rate} {to}", { from: extraCur, rate: String(+extraFx.rate!.rate.toPrecision(6)), to: ledger.currency })}
+                </Hint>
+              )}
+              {extraNoRate && (
+                <Line icon={<HashIcon />} label={t("In {currency}", { currency: ledger.currency })} htmlFor="renew-extra-ledger-amount">
+                  <span className={cn("flex items-center gap-1.5 px-2", box)}>
+                    <span className="text-muted-foreground">{currencySymbol(ledger.currency)}</span>
+                    <input id="renew-extra-ledger-amount" inputMode="decimal" value={extraInLedgerCur} onChange={(e) => setExtraInLedgerCur(e.target.value)} onBlur={() => setExtraInLedgerCur(settleAmount)} placeholder={t("What it came to")} className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
+                    <Sum text={extraInLedgerCur} />
+                  </span>
+                </Line>
+              )}
+              <Line icon={<CreditCardIcon />} label={t("Paid with")}>
+                <OptionSelect
+                  kind="card"
+                  label={t("Paid with")}
+                  placeholder={t("Empty")}
+                  value={extraInLedger ? extraCard : ""}
+                  options={options.cards}
+                  onChange={(v) => {
+                    setExtraCard(v)
+                    setExtraInLedger(true)
+                  }}
+                  extra={{ label: t("Balance"), picked: !extraInLedger, onPick: () => setExtraInLedger(false) }}
+                  className={box}
+                />
+              </Line>
+              <Line icon={<StickyNoteIcon />} label={t("Note")} htmlFor="renew-extra-note">
+                <span className={cn("flex items-center px-2", box)}>
+                  <input id="renew-extra-note" autoComplete="off" value={extraNote} onChange={(e) => setExtraNote(e.target.value)} placeholder={t("Optional")} maxLength={500} className="h-[34px] w-full min-w-0 bg-transparent text-[14px] outline-none placeholder:text-muted-foreground" />
+                </span>
+              </Line>
+            </>
+          )}
         </div>
         <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-1.5 border-t border-rule bg-sheet px-5 py-3.5">
           <button type="button" className="btn ghost !text-red" onClick={cancelIt} disabled={!!busy}>
@@ -892,8 +1029,11 @@ export function RenewalEditDialog({
   const { ledger, bumpTable, options, refund, refundBalance } = useApp()
   const shown = useLast(renewal)
   const [date, setDate] = useState("")
+  // What it came to, in the currency it was paid in (the ledger's, unless another); without a rate for that, what it
+  // came to in the ledger's, typed.
   const [amount, setAmount] = useState("")
-  const [orig, setOrig] = useState("")
+  const [cur, setCur] = useState(ledger.currency)
+  const [inLedgerCur, setInLedgerCur] = useState("")
   const [note, setNote] = useState("")
   // How it was paid: with a card (an entry in the ledger, its card and type), or from a balance (none).
   const [inLedger, setInLedger] = useState(true)
@@ -904,24 +1044,31 @@ export function RenewalEditDialog({
   useEffect(() => {
     if (!renewal) return
     setDate(renewal.date ?? renewal.due_date)
-    setAmount(renewal.amount != null ? renewal.amount.toFixed(2) : "")
-    setOrig(renewal.orig_amount != null ? renewal.orig_amount.toFixed(2) : "")
+    const paidIn = renewal.orig_currency && renewal.orig_amount != null
+    setCur(paidIn ? renewal.orig_currency! : ledger.currency)
+    setAmount((paidIn ? renewal.orig_amount : renewal.amount)?.toFixed(2) ?? "")
+    setInLedgerCur(renewal.amount != null ? renewal.amount.toFixed(2) : "")
     setNote(renewal.note ?? "")
     setAhead("this")
     setInLedger(!!renewal.entry_id)
     setCard(renewal.entry_id ? renewal.card : (sub?.card ?? ""))
     setType(renewal.type)
     // One paid from a balance offers its subscription's card, should it go on one.
-  }, [renewal])
+  }, [renewal, ledger.currency])
 
   const r = shown
-  const n = parseAmount(amount)
-  const o = parseAmount(orig)
-  const foreign = !!r?.orig_currency
-  const ready = !!r && date !== "" && Number.isFinite(n) && n >= 0 && (!foreign || (Number.isFinite(o) && o >= 0))
+  const typed = parseAmount(amount)
+  const foreign = cur !== ledger.currency
+  // As it was (the same amount, currency and day): what it came to in the ledger's, kept; else converted at the day's rate.
+  const kept = !!r && foreign && cur === r.orig_currency && date === (r.date ?? r.due_date) && r.orig_amount != null && Math.round(typed * 100) === Math.round(r.orig_amount * 100)
+  const fx = useRate(!!renewal && foreign && !kept, cur, ledger.currency, date)
+  const noRate = foreign && !kept && !!fx?.error
+  const n = !foreign ? typed : kept ? (r?.amount ?? NaN) : fx?.rate && Number.isFinite(typed) ? Math.round(typed * fx.rate.rate * 100) / 100 : noRate ? parseAmount(inLedgerCur) : NaN
+  const o = typed
+  const ready = !!r && date !== "" && Number.isFinite(n) && n >= 0 && Number.isFinite(typed) && typed >= 0
   // What the renewals after would cost, in the subscription's currency, when it's running and that differs from its amount now.
   // (Not one refunded in part: what's left of it isn't what the next will cost.)
-  const next = !r || !sub || sub.ended_on || r.refunded || r.extra_of ? NaN : foreign ? (r.orig_currency === sub.currency ? o : NaN) : sub.currency === ledger.currency ? n : NaN
+  const next = !r || !sub || sub.ended_on || r.refunded || r.extra_of ? NaN : cur === sub.currency ? o : sub.currency === ledger.currency ? n : NaN
   const offerAhead = !!sub && Number.isFinite(next) && next >= 0 && Math.round(next * 100) !== Math.round(sub.amount * 100)
   const save = async (e: FormEvent) => {
     e.preventDefault()
@@ -931,7 +1078,8 @@ export function RenewalEditDialog({
       const saved = await api.updateRenewal(r.subscription_id, r.id, {
         date,
         amount: n,
-        ...(foreign ? { orig_amount: o, orig_currency: r.orig_currency } : {}),
+        // In another currency, what it was in that; back in the ledger's, none.
+        ...(foreign ? { orig_amount: typed, orig_currency: cur } : r.orig_currency ? { orig_currency: "" } : {}),
         note: note.trim(),
         from_now_on: offerAhead && ahead === "ahead",
         in_ledger: inLedger,
@@ -962,22 +1110,43 @@ export function RenewalEditDialog({
             <Line icon={<CalendarIcon />} label={t("Paid on")}>
               <DatePicker value={date} onChange={setDate} label={t("Paid on")} className={cn("h-[34px] px-2 text-[14px]", box)} />
             </Line>
-            {foreign && r && (
-              <Line icon={<CoinsIcon />} label={t("Paid in {currency}", { currency: r.orig_currency! })} htmlFor="renewal-orig">
-                <span className={cn("flex items-center gap-1.5 px-2", box)}>
-                  <span className="text-muted-foreground">{currencySymbol(r.orig_currency!)}</span>
-                  <input id="renewal-orig" name="orig_amount" autoComplete="off" inputMode="decimal" value={orig} onChange={(e) => setOrig(e.target.value)} onBlur={() => setOrig(settleAmount)} placeholder="0.00" className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
-                  <Sum text={orig} />
-                </span>
-              </Line>
-            )}
-            <Line icon={<HashIcon />} label={foreign ? t("In {currency}", { currency: ledger.currency }) : t("Amount")} htmlFor="renewal-amount">
+            <Line icon={<HashIcon />} label={t("Amount")} htmlFor="renewal-amount">
               <span className={cn("flex items-center gap-1.5 px-2", box)}>
-                <span className="text-muted-foreground">{currencySymbol(ledger.currency)}</span>
+                <span className="text-muted-foreground">{currencySymbol(cur)}</span>
                 <input id="renewal-amount" name="amount" autoComplete="off" autoFocus inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} onBlur={() => setAmount(settleAmount)} placeholder="0.00" className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
                 <Sum text={amount} />
               </span>
             </Line>
+            <Line icon={<CoinsIcon />} label={t("Currency")}>
+              <ChoiceSelect
+                id="renewal-currency"
+                value={cur}
+                choices={[...new Set([ledger.currency, ...(r?.orig_currency ? [r.orig_currency] : []), ...(sub && sub.currency !== ledger.currency ? [sub.currency] : []), ...CURRENCIES])]}
+                onChange={setCur}
+                label={t("Currency")}
+                className={cn("h-[34px] w-fit cursor-pointer px-2 text-left text-[14px]", box)}
+              />
+            </Line>
+            {foreign && (
+              <Hint id="renewal-converted" tone={fx?.error && !kept ? "red" : undefined}>
+                {kept
+                  ? "≈ " + money(n, ledger.currency)
+                  : !fx
+                    ? t("Getting the rate…")
+                    : fx.error
+                      ? fx.error
+                      : (Number.isFinite(n) ? "≈ " + money(n, ledger.currency) + " · " : "") + t("1 {from} = {rate} {to}", { from: cur, rate: String(+fx.rate!.rate.toPrecision(6)), to: ledger.currency })}
+              </Hint>
+            )}
+            {noRate && (
+              <Line icon={<HashIcon />} label={t("In {currency}", { currency: ledger.currency })} htmlFor="renewal-ledger-amount">
+                <span className={cn("flex items-center gap-1.5 px-2", box)}>
+                  <span className="text-muted-foreground">{currencySymbol(ledger.currency)}</span>
+                  <input id="renewal-ledger-amount" inputMode="decimal" value={inLedgerCur} onChange={(e) => setInLedgerCur(e.target.value)} onBlur={() => setInLedgerCur(settleAmount)} placeholder={t("What it came to")} className="h-[34px] w-full min-w-0 bg-transparent text-[14px] tabular-nums outline-none placeholder:text-muted-foreground" />
+                  <Sum text={inLedgerCur} />
+                </span>
+              </Line>
+            )}
             {offerAhead && sub && (
               <>
                 <Line icon={<RepeatIcon />} label={t("Next renewals")}>
@@ -1095,8 +1264,9 @@ export function RenewalEditDialog({
 /**
  * An extra cost of a paid renewal: what it came to beyond itself in the cycle
  * it paid for (a phone plan's calls past its allowance). Paid as the renewal
- * was, it's added onto it, and its entry; paid another way, it's an entry of
- * its own, on its day. Either way the subscription's amount, and when it
+ * was (from a balance; or on its card, in the month it was paid), it's added
+ * onto it, and its entry; paid another way, or on a card in a later month,
+ * it's an entry of its own, on its day. Either way the subscription's amount, and when it
  * renews next, stay as they are.
  */
 export function RenewalExtraDialog({ renewal, onClose }: { renewal: LedgerRenewal | null; onClose: () => void }) {
@@ -1123,7 +1293,10 @@ export function RenewalExtraDialog({ renewal, onClose }: { renewal: LedgerRenewa
   }, [renewal, ledger.currency])
 
   // Paid as the renewal was, and in its currency: onto it. Another way: an entry of its own, which has its day.
-  const same = !!r && inLedger === !!r.entry_id && (!inLedger || card === r.card) && (cur === ledger.currency ? "" : cur) === (r.orig_currency || "")
+  const sameWay = !!r && inLedger === !!r.entry_id && (!inLedger || card === r.card) && (cur === ledger.currency ? "" : cur) === (r.orig_currency || "")
+  // On a card, in the renewal's month too: one paid in another keeps its entry there, and this is an entry of its own.
+  const otherMonth = sameWay && inLedger && !!r?.date && r.date.slice(0, 7) !== date.slice(0, 7)
+  const same = sameWay && !otherMonth
   const foreign = cur !== ledger.currency
   // Onto the renewal, at the rate of the day it was paid; of its own, of the day the extra was.
   const fx = useRate(!!renewal, cur, ledger.currency, same ? (r?.date ?? date) : date)
@@ -1141,7 +1314,7 @@ export function RenewalExtraDialog({ renewal, onClose }: { renewal: LedgerRenewa
         ...(foreign ? { orig_amount: typed, orig_currency: cur } : {}),
         in_ledger: inLedger,
         ...(inLedger ? { card } : {}),
-        ...(same ? {} : { date }),
+        date,
         note: note.trim(),
       })
       toast.success(t("Added an extra cost of {amount} to {name}.", { amount: foreign ? money(typed, cur) : money(n, ledger.currency), name: r.name }))
@@ -1167,6 +1340,10 @@ export function RenewalExtraDialog({ renewal, onClose }: { renewal: LedgerRenewa
             </DialogDescription>
           </div>
           <div className="grid gap-0.5 px-7 pt-3 pb-5">
+            {/* Paid with it, on its renewal (in the same month, on a card); else an entry of its own, on this day. */}
+            <Line icon={<CalendarIcon />} label={t("Paid on")}>
+              <DatePicker value={date} onChange={setDate} label={t("Paid on")} className={cn("h-[34px] px-2 text-[14px]", box)} />
+            </Line>
             <Line icon={<HashIcon />} label={t("Amount")} htmlFor="extra-amount">
               <span className={cn("flex items-center gap-1.5 px-2", box)}>
                 <span className="text-muted-foreground">{currencySymbol(cur)}</span>
@@ -1217,12 +1394,7 @@ export function RenewalExtraDialog({ renewal, onClose }: { renewal: LedgerRenewa
                 className={box}
               />
             </Line>
-            {/* Paid another way: an entry of its own, on the day it was paid. */}
-            {!same && (
-              <Line icon={<CalendarIcon />} label={t("Paid on")}>
-                <DatePicker value={date} onChange={setDate} label={t("Paid on")} className={cn("h-[34px] px-2 text-[14px]", box)} />
-              </Line>
-            )}
+            {otherMonth && <Hint id="extra-own">{t("Its renewal was paid in {month}: this is a new entry in Spending.", { month: monthName(r!.date!.slice(0, 7)) })}</Hint>}
             <Line icon={<StickyNoteIcon />} label={t("Note")} htmlFor="extra-note">
               <span className={cn("flex items-center px-2", box)}>
                 <input id="extra-note" name="note" autoComplete="off" value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("Optional")} maxLength={500} className="h-[34px] w-full min-w-0 bg-transparent text-[14px] outline-none placeholder:text-muted-foreground" />

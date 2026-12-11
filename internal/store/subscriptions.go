@@ -139,6 +139,10 @@ type RenewInput struct {
 	// NextDate is when it renews next: the renewal after the one confirmed,
 	// as Paylist works it out, when nil.
 	NextDate *string `json:"next_date"`
+	// CycleStart is when the cycle it pays for really started, when that
+	// wasn't the day it was due: it renews next a cycle after it, on its day
+	// of the month from then on. Not with NextDate.
+	CycleStart *string `json:"cycle_start"`
 }
 
 // NextRenewal is when a subscription renewing on d renews after: every days,
@@ -561,6 +565,20 @@ func (s *Store) Renew(ctx context.Context, ledgerID, id int64, in RenewInput, to
 	}
 	next := NextRenewal(due, sb.Every, sb.Unit, sb.Anchor)
 	anchor := sb.Anchor
+	if in.CycleStart != nil && strings.TrimSpace(*in.CycleStart) != "" {
+		if in.NextDate != nil && strings.TrimSpace(*in.NextDate) != "" {
+			return nil, nil, errors.New("say when its cycle started, or when it renews next: not both")
+		}
+		start, err := ParseDate(*in.CycleStart)
+		if err != nil {
+			return nil, nil, err
+		}
+		// Started the day it was due: as it was. Another day: a cycle on from it, on its day from now on.
+		if !start.Equal(due) {
+			d := NextRenewal(start, sb.Every, sb.Unit, start.Day()).Format(dateLayout)
+			in.NextDate = &d
+		}
+	}
 	if in.NextDate != nil && strings.TrimSpace(*in.NextDate) != "" {
 		d, err := ParseDate(*in.NextDate)
 		if err != nil {

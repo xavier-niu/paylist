@@ -97,7 +97,8 @@ export interface Entry {
   orig_amount?: number
   orig_currency?: string
   /** Added by confirming a subscription's renewal: which one. */
-  subscription?: { id: number; name: string; renewal_id: number; latest: boolean; ended_on?: string }
+  /** The subscription whose renewal added it; extra: an extra cost of one, not what the renewal itself came to. */
+  subscription?: { id: number; name: string; renewal_id: number; latest: boolean; ended_on?: string; extra?: boolean }
 }
 
 /** A step in an entry's history: created, changed, or part refunded; changes holds each field's before and after. */
@@ -407,7 +408,10 @@ export interface RenewInput {
   in_ledger?: boolean
   type?: string
   card?: string
-  next_date?: string
+  /** When the cycle it pays for started, when not the day it was due: it renews next a cycle on, on that day from then on. */
+  cycle_start?: string
+  /** An extra cost of the last cycle, billed with this renewal: in the ledger's currency (and what it was in another), how it was paid, what for. */
+  extra?: { amount: number; orig_amount?: number; orig_currency?: string; in_ledger?: boolean; card?: string; note?: string }
 }
 
 export interface AgentToken {
@@ -566,7 +570,8 @@ export const api = {
   deleteSubscription: (id: number) => request<{ ok: boolean }>("DELETE", `/api/subscriptions/${id}`),
   /** A subscription's renewals, the latest first. */
   renewals: (id: number) => request<Renewal[]>("GET", `/api/subscriptions/${id}/renewals`),
-  renew: (id: number, r: RenewInput) => request<{ renewal: Renewal; subscription: Subscription }>("POST", `/api/subscriptions/${id}/renew`, { ...r, today: today() }),
+  /** With extra: an extra cost of the last cycle billed with it, recorded as the renewal before's (onto it, or an entry of its own: extra). */
+  renew: (id: number, r: RenewInput) => request<{ renewal: Renewal; subscription: Subscription; extra?: LedgerRenewal }>("POST", `/api/subscriptions/${id}/renew`, { ...r, today: today() }),
   /** The ledger's renewals, the latest first: of a month or a year, of one subscription, when given. */
   ledgerRenewals: ({ month, year, subscription }: { month?: string; year?: number; subscription?: number } = {}) => {
     const q = new URLSearchParams()

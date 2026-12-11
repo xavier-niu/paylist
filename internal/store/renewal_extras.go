@@ -12,7 +12,8 @@ import (
 // cycle that renewal paid for: a phone plan's calls past its allowance, say.
 // Paid the same way as the renewal, and in its currency, it's added onto it:
 // its amount, and its entry's, grow by it. Paid another way, or in another
-// currency, it's an entry of its own, kept
+// currency, or on a card in another month than the renewal (its entry stays
+// in the month it was paid in), it's an entry of its own, kept
 // beside the renewal as an extra of it (extra_of): listed with the renewals
 // and counted in what the subscription came to, but no renewal itself, so it
 // moves nothing along, and the subscription's amount stays as it is.
@@ -34,13 +35,103 @@ type ExtraInput struct {
 	Note *string `json:"note"`
 }
 
+// ErrNoCycle is returned for an extra cost dated before anything of its
+// subscription was paid: there's no cycle it belongs to.
+var ErrNoCycle = errors.New("nothing of it was paid by then: an extra cost belongs to the cycle of a renewal paid on or before its day")
+
+// RenewalOn is the renewal whose cycle date (YYYY-MM-DD) falls in: the one
+// paid latest on or before it, skipped ones and extra costs aside. A cost
+// from the day before a renewal belongs to the cycle before it; from its
+// day on, to its own.
+func (s *Store) RenewalOn(ctx context.Context, ledgerID, subscriptionID int64, date string) (*Renewal, error) {
+	d, err := ParseDate(date)
+	if err != nil {
+		return nil, err
+	}
+	on := d.Format(dateLayout)
+	rs, err := s.Renewals(ctx, ledgerID, subscriptionID)
+	if err != nil {
+		return nil, err
+	}
+	var best *Renewal
+	for i := range rs {
+		r := &rs[i]
+		if r.Skipped || r.ExtraOf != nil || r.Date == "" || r.Date > on {
+			continue
+		}
+		if best == nil || r.Date > best.Date || (r.Date == best.Date && r.ID > best.ID) {
+			best = r
+		}
+	}
+	if best == nil {
+		return nil, ErrNoCycle
+	}
+	return best, nil
+}
+
+// ErrNoLastCycle is returned for an extra cost of the cycle before a renewal
+// being confirmed when nothing was paid before it.
+var ErrNoLastCycle = errors.New("nothing was paid before this renewal: there's no last cycle for an extra cost")
+
+// RenewWithExtra confirms a subscription's next renewal, as Renew, and with
+// extra an extra cost of the cycle before it, billed with it (a phone plan's
+// calls past last cycle's allowance): of the renewal paid latest before this
+// one, paid on this one's day. That goes onto it as AddRenewalExtra decides:
+// on a card, onto its entry only in the month it was paid, else an entry of
+// its own. Both are recorded, or neither; the extra is returned too.
+func (s *Store) RenewWithExtra(ctx context.Context, ledgerID, id int64, in RenewInput, extra *ExtraInput, today time.Time) (*Renewal, *Subscription, *LedgerRenewal, error) {
+	if extra == nil {
+		rn, sb, err := s.Renew(ctx, ledgerID, id, in, today)
+		return rn, sb, nil, err
+	}
+	if in.Skip {
+		return nil, nil, nil, errors.New("an extra cost of the last cycle comes with a renewal paid, not one skipped")
+	}
+	if extra.Amount <= 0 {
+		return nil, nil, nil, errors.New("an extra cost is more than zero")
+	}
+	rs, err := s.Renewals(ctx, ledgerID, id)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var last *Renewal
+	for i := range rs {
+		r := &rs[i]
+		if r.Skipped || r.ExtraOf != nil || r.Date == "" {
+			continue
+		}
+		if last == nil || r.Date > last.Date || (r.Date == last.Date && r.ID > last.ID) {
+			last = r
+		}
+	}
+	if last == nil {
+		return nil, nil, nil, ErrNoLastCycle
+	}
+	rn, _, err := s.Renew(ctx, ledgerID, id, in, today)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	x := *extra
+	x.Date = &rn.Date
+	added, err := s.AddRenewalExtra(ctx, ledgerID, id, last.ID, x, today)
+	if err != nil {
+		// Neither, then: the renewal taken back.
+		if _, _, uerr := s.UndoRenewal(ctx, ledgerID, id, rn.ID, today); uerr != nil {
+			return nil, nil, nil, errors.Join(err, uerr)
+		}
+		return nil, nil, nil, err
+	}
+	sb, err := s.GetSubscription(ctx, ledgerID, id, today)
+	return rn, sb, added, err
+}
+
 // ErrExtraOfExtra is returned for an extra cost of an extra cost.
 var ErrExtraOfExtra = errors.New("an extra cost is added to a renewal, not to another extra cost")
 
 // AddRenewalExtra adds an extra cost to a confirmed renewal. Paid as the
-// renewal was (the same card, or a balance as it was), it's added onto the
-// renewal, which is returned as it now is; paid another way, it's an extra
-// of its own, with its entry, and that is returned.
+// renewal was (the same card, in the month it was paid, or a balance as it
+// was), it's added onto the renewal, which is returned as it now is; paid
+// another way, it's an extra of its own, with its entry, and that is returned.
 func (s *Store) AddRenewalExtra(ctx context.Context, ledgerID, subscriptionID, id int64, in ExtraInput, today time.Time) (*LedgerRenewal, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -84,6 +175,18 @@ func (s *Store) AddRenewalExtra(ctx context.Context, ledgerID, subscriptionID, i
 	}
 	// The same way: the same card (or a balance, as it was), in the same currency.
 	same := inLedger == (was.EntryID != nil) && (!inLedger || strings.EqualFold(card, was.Card)) && extraCur == was.OrigCurrency
+	// On a card, in the renewal's month too: one paid last month keeps its entry there, the extra one of its own now.
+	if same && inLedger {
+		on := today.Format(dateLayout)
+		if in.Date != nil && strings.TrimSpace(*in.Date) != "" {
+			d, err := ParseDate(*in.Date)
+			if err != nil {
+				return nil, err
+			}
+			on = d.Format(dateLayout)
+		}
+		same = on[:7] == was.Date[:7]
+	}
 	if !same {
 		return s.addExtraOfItsOwn(ctx, tx, ledgerID, was, cents, inLedger, card, note, in, today)
 	}

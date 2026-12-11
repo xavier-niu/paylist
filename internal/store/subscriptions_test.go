@@ -749,7 +749,7 @@ func TestRenewalExtra(t *testing.T) {
 	if err != nil || own.ID == rn.ID || own.ExtraOf == nil || *own.ExtraOf != rn.ID || *own.Amount != 5 || own.EntryID == nil || own.Date != "2026-12-20" || own.Card != "Amex" || own.Type != "Utilities" || own.DueDate != "2026-12-01" {
 		t.Fatalf("of its own: %v %+v", err, own)
 	}
-	if e, _ := st.GetEntry(ctx, L, *own.EntryID); e.Name != "Phone plan" || e.Amount != 5 || e.Card != "Amex" || e.Subscription == nil || e.Subscription.Latest {
+	if e, _ := st.GetEntry(ctx, L, *own.EntryID); e.Name != "Phone plan" || e.Amount != 5 || e.Card != "Amex" || e.Subscription == nil || e.Subscription.Latest || !e.Subscription.Extra {
 		t.Errorf("its entry: %+v %+v", e, e.Subscription)
 	}
 	s2, _ := st.GetSubscription(ctx, L, sb.ID, today)
@@ -798,6 +798,30 @@ func TestRenewalExtra(t *testing.T) {
 	}
 	if got := strings.Join(acts, " "); got != "created renewed renewal_changed extra_added extra_added extra_removed extra_removed extra_added" {
 		t.Errorf("history: %s", got)
+	}
+	// Paid the same way, but in the month after the renewal: an entry of its own, this month; the renewal's stays.
+	later := day(t, "2027-01-05")
+	next, err := st.AddRenewalExtra(ctx, L, sb.ID, rn.ID, ExtraInput{Amount: 4}, later)
+	if err != nil || next.ExtraOf == nil || *next.ExtraOf != rn.ID || next.EntryID == nil || next.Date != "2027-01-05" || next.Card != "Visa" {
+		t.Fatalf("a month on: %v %+v", err, next)
+	}
+	if e, _ := st.GetEntry(ctx, L, *rn.EntryID); e.Amount != 70 {
+		t.Errorf("the renewal's entry, a month on: %+v", e)
+	}
+	// Dated back into the renewal's month: onto it.
+	back, err := st.AddRenewalExtra(ctx, L, sb.ID, rn.ID, ExtraInput{Amount: 1, Date: ptr("2026-12-28")}, later)
+	if err != nil || back.ID != rn.ID || *back.Amount != 71 {
+		t.Errorf("dated in its month: %v %+v", err, back)
+	}
+	// The cycle a day falls in: the renewal paid latest on or before it; none before the first.
+	if c, err := st.RenewalOn(ctx, L, sb.ID, "2027-01-05"); err != nil || c.ID != rn.ID {
+		t.Errorf("a month on: %v %+v", err, c)
+	}
+	if c, err := st.RenewalOn(ctx, L, sb.ID, "2026-12-01"); err != nil || c.ID != rn.ID {
+		t.Errorf("its own day: %v %+v", err, c)
+	}
+	if _, err := st.RenewalOn(ctx, L, sb.ID, "2026-11-30"); !errors.Is(err, ErrNoCycle) {
+		t.Errorf("the day before: %v", err)
 	}
 	// The renewal taken back: its extras go with it, and their entries.
 	if _, s3, err := st.UndoRenewal(ctx, L, sb.ID, 0, today); err != nil || s3.NextDate != "2026-12-01" || s3.Renewals != 0 {
@@ -930,5 +954,71 @@ func TestRefundCancel(t *testing.T) {
 	}
 	if got, _ := st.GetSubscription(ctx, L, sb.ID, today); got.EndedOn != "2026-12-05" {
 		t.Errorf("ended already, now: %s", got.EndedOn)
+	}
+}
+
+// Confirming a renewal with an extra cost of the cycle before it, billed with it.
+func TestRenewWithExtra(t *testing.T) {
+	st, u := newStore(t)
+	L := personal(t, st, u)
+	ctx := WithActor(context.Background(), u.ID, "")
+	sb, _ := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("Phone"), Amount: ptr(58.0), NextDate: ptr("2026-11-01"), Card: ptr("Visa"), Type: ptr("Utilities")}, day(t, "2026-11-01"))
+	// Nothing paid before it: no last cycle, and nothing recorded.
+	if _, _, _, err := st.RenewWithExtra(ctx, L, sb.ID, RenewInput{}, &ExtraInput{Amount: 5}, day(t, "2026-11-01")); !errors.Is(err, ErrNoLastCycle) {
+		t.Fatalf("the first: %v", err)
+	}
+	nov, _, err := st.Renew(ctx, L, sb.ID, RenewInput{}, day(t, "2026-11-01"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// December's, with November's extra calls: on a card, a month on, an entry of its own on December's day.
+	dec, s2, x, err := st.RenewWithExtra(ctx, L, sb.ID, RenewInput{}, &ExtraInput{Amount: 12, Note: ptr("Calls")}, day(t, "2026-12-01"))
+	if err != nil || dec.Date != "2026-12-01" || x == nil || x.ExtraOf == nil || *x.ExtraOf != nov.ID || x.Date != "2026-12-01" || x.EntryID == nil || *x.Amount != 12 {
+		t.Fatalf("with an extra: %v %+v %+v", err, dec, x)
+	}
+	if s2.Renewals != 2 || s2.Paid != 58*2+12 || s2.NextDate != "2027-01-01" {
+		t.Errorf("the subscription: %+v", s2)
+	}
+	if e, _ := st.GetEntry(ctx, L, *nov.EntryID); e.Amount != 58 {
+		t.Errorf("November's entry: %+v", e)
+	}
+	// From a balance, as the renewal before was not: an extra with no entry.
+	jan, _, x, err := st.RenewWithExtra(ctx, L, sb.ID, RenewInput{}, &ExtraInput{Amount: 3, InLedger: ptr(false)}, day(t, "2027-01-01"))
+	if err != nil || x.ExtraOf == nil || *x.ExtraOf != dec.ID || x.EntryID != nil {
+		t.Fatalf("from a balance: %v %+v", err, x)
+	}
+	// Refused, the renewal isn't kept either.
+	if _, _, _, err := st.RenewWithExtra(ctx, L, sb.ID, RenewInput{}, &ExtraInput{Amount: 1, Note: ptr(strings.Repeat("x", 501))}, day(t, "2027-02-01")); err == nil {
+		t.Fatal("a note too long")
+	}
+	if s3, _ := st.GetSubscription(ctx, L, sb.ID, day(t, "2027-02-01")); s3.Renewals != 3 || s3.LastPaid != jan.Date {
+		t.Errorf("after a refused one: %+v", s3)
+	}
+}
+
+// A renewal's cycle starting another day than it was due: it renews next a
+// cycle after that, on its day from then on.
+func TestRenewCycleStart(t *testing.T) {
+	st, u := newStore(t)
+	L := personal(t, st, u)
+	ctx := WithActor(context.Background(), u.ID, "")
+	today := day(t, "2026-12-11")
+	sb, _ := st.CreateSubscription(ctx, L, SubscriptionInput{Name: ptr("Phone"), Amount: ptr(50.0), NextDate: ptr("2026-12-06")}, today)
+	// Started on its due day: as Paylist works it out.
+	_, s2, err := st.Renew(ctx, L, sb.ID, RenewInput{CycleStart: ptr("2026-12-06")}, today)
+	if err != nil || s2.NextDate != "2027-01-06" || s2.Anchor != 6 {
+		t.Fatalf("on its day: %v %+v", err, s2)
+	}
+	// Started three days late: a month on from then, on the 9th after.
+	_, s3, err := st.Renew(ctx, L, sb.ID, RenewInput{CycleStart: ptr("2027-01-09")}, today)
+	if err != nil || s3.NextDate != "2027-02-09" || s3.Anchor != 9 || s3.Following != "2027-03-09" {
+		t.Fatalf("late: %v %+v", err, s3)
+	}
+	// Not with next_date; and not so early it renews before it was due.
+	if _, _, err := st.Renew(ctx, L, sb.ID, RenewInput{CycleStart: ptr("2027-02-09"), NextDate: ptr("2027-03-09")}, today); err == nil {
+		t.Error("both")
+	}
+	if _, _, err := st.Renew(ctx, L, sb.ID, RenewInput{CycleStart: ptr("2026-12-01")}, today); err == nil {
+		t.Error("a cycle before it was due")
 	}
 }

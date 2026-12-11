@@ -263,8 +263,8 @@ func TestMCPSubscriptions(t *testing.T) {
 	if rt, _ = callTool[renewalTable](t, s, "list_renewals", map[string]any{"subscription": nf}); *rt.Renewals[0].Amount != 68 {
 		t.Errorf("the renewal after its entry changed: %+v", rt.Renewals[0])
 	}
-	// An extra cost of Netflix's renewal. Paid as it was: onto it and its entry, the subscription's amount as it is.
-	r, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": nf, "action": "extra", "amount": 12, "note": "Extra screen"})
+	// An extra cost of Netflix's renewal. Paid as it was, in its month: onto it and its entry, the subscription's amount as it is.
+	r, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": nf, "action": "extra", "amount": 12, "note": "Extra screen", "date": "2026-11-25"})
 	if msg != "" || r.Renewal.ID != nfRenewal || *r.Renewal.Amount != 80 || r.Renewal.Note != "Extra screen" || r.Subscription.Amount != 68 {
 		t.Fatalf("extra, onto the renewal: %s %+v %+v", msg, r.Renewal, r.Subscription)
 	}
@@ -278,6 +278,45 @@ func TestMCPSubscriptions(t *testing.T) {
 	}
 	if u, msg := callTool[renewed](t, s, "renew_subscription", map[string]any{"id": nf, "action": "undo", "renewal_id": r.Renewal.ID}); msg != "" || u.Subscription.Renewals != 1 || u.Subscription.Paid != 80 || u.Subscription.NextDate != "2026-11-30" {
 		t.Fatalf("an extra removed: %s %+v", msg, u.Subscription)
+	}
+	// Paid as it was, but in the month after it: an entry of its own; the renewal's stays in its month.
+	r, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": nf, "action": "extra", "amount": 3, "date": "2026-12-05"})
+	if msg != "" || r.Renewal.ExtraOf == nil || *r.Renewal.ExtraOf != nfRenewal || r.Renewal.EntryID == nil || r.Renewal.Date != "2026-12-05" || *r.Renewal.Amount != 3 {
+		t.Fatalf("extra, a month on: %s %+v", msg, r.Renewal)
+	}
+	if u, msg := callTool[renewed](t, s, "renew_subscription", map[string]any{"id": nf, "action": "undo", "renewal_id": r.Renewal.ID}); msg != "" || u.Subscription.Paid != 80 {
+		t.Fatalf("that extra removed: %s %+v", msg, u.Subscription)
+	}
+	// Confirmed with last cycle's extra cost: of the renewal before, on this one's day.
+	// (Tested on its own subscription, so Netflix's renewals above stay as they are.)
+	phm, _ := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "create", "name": "Phone", "amount": 50, "next_date": "2026-10-05", "card": "Visa"})
+	ph := phm.Subscription
+	if _, msg := callTool[renewed](t, s, "renew_subscription", map[string]any{"id": ph.ID, "last_extra": map[string]any{"amount": 4}}); !strings.Contains(msg, "no last cycle") {
+		t.Errorf("last_extra on the first: %q", msg)
+	}
+	first, _ := callTool[renewed](t, s, "renew_subscription", map[string]any{"id": ph.ID})
+	r, msg = callTool[renewed](t, s, "renew_subscription", map[string]any{"id": ph.ID, "last_extra": map[string]any{"amount": 7, "note": "Calls"}})
+	if msg != "" || r.Extra == nil || r.Extra.ExtraOf == nil || *r.Extra.ExtraOf != first.Renewal.ID || r.Extra.Date != "2026-11-05" || *r.Extra.Amount != 7 || r.Extra.EntryID == nil {
+		t.Fatalf("last_extra: %s %+v", msg, r.Extra)
+	}
+	for range 2 {
+		callTool[renewed](t, s, "renew_subscription", map[string]any{"id": ph.ID, "action": "undo"})
+	}
+	if d, msg := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "delete", "id": ph.ID}); msg != "" || !d.Deleted {
+		t.Fatalf("delete Phone: %s", msg)
+	}
+	// Its cycle started late: it renews next a cycle after that, on that day.
+	csm, _ := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "create", "name": "Broadband", "amount": 99, "next_date": "2026-10-05"})
+	if r, msg := callTool[renewed](t, s, "renew_subscription", map[string]any{"id": csm.Subscription.ID, "cycle_start": "2026-10-08"}); msg != "" || r.Subscription.NextDate != "2026-11-08" {
+		t.Errorf("cycle_start: %s %+v", msg, r.Subscription)
+	}
+	callTool[renewed](t, s, "renew_subscription", map[string]any{"id": csm.Subscription.ID, "action": "undo"})
+	if d, msg := callTool[mcpManageSubOut](t, s, "manage_subscription", map[string]any{"action": "delete", "id": csm.Subscription.ID}); msg != "" || !d.Deleted {
+		t.Fatalf("delete Broadband: %s", msg)
+	}
+	// Dated before anything of it was paid: no cycle to belong to.
+	if _, msg := callTool[renewed](t, s, "renew_subscription", map[string]any{"id": nf, "action": "extra", "amount": 3, "date": "2026-10-01"}); !strings.Contains(msg, "paid by then") {
+		t.Errorf("extra before its first renewal: %q", msg)
 	}
 	if _, msg := callTool[renewed](t, s, "renew_subscription", map[string]any{"id": nf, "action": "extra"}); !strings.Contains(msg, "amount") {
 		t.Errorf("extra without an amount: %q", msg)

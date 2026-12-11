@@ -23,7 +23,7 @@ import (
 //   PUT    /api/subscriptions/{id}                   change, cancel (ended_on) or resume ("")
 //   DELETE /api/subscriptions/{id}
 //   GET    /api/subscriptions/{id}/renewals          its renewals, the latest first
-//   POST   /api/subscriptions/{id}/renew             confirm (or skip) the next renewal
+//   POST   /api/subscriptions/{id}/renew             confirm (or skip) the next renewal ({extra}: with last cycle's extra cost)
 //   POST   /api/subscriptions/{id}/undo              take back the latest ({renewal_id}: if it's that one; or remove that extra cost)
 //   POST   /api/subscriptions/{id}/renewals/{renewal}/extra   an extra cost of it: onto it, or an entry of its own
 //   POST   /api/subscriptions/{id}/renewals/{renewal}/refund  one paid from a balance refunded ({amount}: part)
@@ -346,6 +346,8 @@ func (s *Server) handleSubscriptionHistory(w http.ResponseWriter, r *http.Reques
 type renewed struct {
 	Renewal      *store.Renewal      `json:"renewal" jsonschema:"the renewal confirmed, skipped, taken back or changed"`
 	Subscription *store.Subscription `json:"subscription" jsonschema:"the subscription as it now is: when it renews next, and at what amount"`
+	// Extra is the last cycle's extra cost, confirmed with the renewal.
+	Extra *store.LedgerRenewal `json:"extra,omitempty" jsonschema:"confirm with last_extra: that extra cost, of the renewal before (extra_of); that renewal itself when it went onto it"`
 }
 
 func (s *Server) handleRenew(w http.ResponseWriter, r *http.Request) {
@@ -355,17 +357,19 @@ func (s *Server) handleRenew(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		store.RenewInput
-		Today string `json:"today"`
+		// Extra is an extra cost of the last cycle, billed with this renewal.
+		Extra *store.ExtraInput `json:"extra"`
+		Today string            `json:"today"`
 	}
 	if !decode(w, r, &req) {
 		return
 	}
-	rn, sb, err := s.opts.Store.Renew(r.Context(), currentLedger(r.Context()).ID, id, req.RenewInput, requestToday(req.Today))
+	rn, sb, x, err := s.opts.Store.RenewWithExtra(r.Context(), currentLedger(r.Context()).ID, id, req.RenewInput, req.Extra, requestToday(req.Today))
 	if err != nil {
 		s.subscriptionError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, renewed{rn, sb})
+	writeJSON(w, http.StatusOK, renewed{rn, sb, x})
 }
 
 // renewalIDs reads a renewal's route: its subscription's id and its own.
@@ -477,7 +481,7 @@ func (s *Server) handleUndoRenewal(w http.ResponseWriter, r *http.Request) {
 		s.subscriptionError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, renewed{rn, sb})
+	writeJSON(w, http.StatusOK, renewed{Renewal: rn, Subscription: sb})
 }
 
 // renewalTable is a ledger's renewals across its subscriptions, and the

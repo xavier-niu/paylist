@@ -48,6 +48,9 @@ type EntrySubscription struct {
 	Latest    bool   `json:"latest"`
 	// EndedOn is the day the subscription was cancelled; "" while it runs.
 	EndedOn string `json:"ended_on,omitempty"`
+	// Extra says the entry is an extra cost of a renewal (RenewalID is the
+	// extra's), not what a renewal itself came to.
+	Extra bool `json:"extra,omitempty"`
 }
 
 // EntryInput is a new entry, or the fields of one to change (nil: unchanged).
@@ -139,14 +142,15 @@ const entryCols = `id, name, type, amount, date, card, created_at, updated_at, o
 	COALESCE((SELECT r.id FROM subscription_renewals r WHERE r.entry_id = entries.id LIMIT 1), 0),
 	COALESCE((SELECT r.id = (SELECT MAX(l.id) FROM subscription_renewals l WHERE l.subscription_id = r.subscription_id AND l.extra_of IS NULL)
 		FROM subscription_renewals r WHERE r.entry_id = entries.id LIMIT 1), 0),
-	COALESCE((SELECT sb.ended_on FROM subscription_renewals r JOIN subscriptions sb ON sb.id = r.subscription_id WHERE r.entry_id = entries.id LIMIT 1), '')`
+	COALESCE((SELECT sb.ended_on FROM subscription_renewals r JOIN subscriptions sb ON sb.id = r.subscription_id WHERE r.entry_id = entries.id LIMIT 1), ''),
+	COALESCE((SELECT r.extra_of IS NOT NULL FROM subscription_renewals r WHERE r.entry_id = entries.id LIMIT 1), 0)`
 
 func scanEntry(row interface{ Scan(...any) error }) (*Entry, error) {
 	var e Entry
 	var cents int64
 	var orig sql.NullInt64
 	var sub EntrySubscription
-	if err := row.Scan(&e.ID, &e.Name, &e.Type, &cents, &e.Date, &e.Card, &e.CreatedAt, &e.UpdatedAt, &orig, &e.OrigCurrency, &sub.ID, &sub.Name, &sub.RenewalID, &sub.Latest, &sub.EndedOn); err != nil {
+	if err := row.Scan(&e.ID, &e.Name, &e.Type, &cents, &e.Date, &e.Card, &e.CreatedAt, &e.UpdatedAt, &orig, &e.OrigCurrency, &sub.ID, &sub.Name, &sub.RenewalID, &sub.Latest, &sub.EndedOn, &sub.Extra); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}

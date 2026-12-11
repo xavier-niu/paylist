@@ -1,8 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react"
-import { ArrowUpDownIcon, BanIcon, StickyNoteIcon, CircleDashedIcon, CreditCardIcon, CalendarXIcon, CircleXIcon, CircleAlertIcon, DownloadIcon, EllipsisIcon, ListFilterIcon, CircleCheckIcon, CirclePlusIcon, PencilIcon, PlusIcon, RepeatIcon, RotateCcwIcon, Undo2Icon, WalletIcon } from "lucide-react"
+import { ArrowUpDownIcon, BanIcon, StickyNoteIcon, CircleDashedIcon, CreditCardIcon, CircleXIcon, CircleAlertIcon, DownloadIcon, EllipsisIcon, ListFilterIcon, CircleCheckIcon, CirclePlusIcon, PencilIcon, PlusIcon, RepeatIcon, RotateCcwIcon, Undo2Icon, WalletIcon, XIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { useConfirm } from "@/components/confirm"
+import { ExtraBadge } from "@/components/renewal-mark"
 import { FilterLine, isActive, passes, SortLine, ToolbarSearch, ToolbarToggle, type Filter } from "@/components/ledger-filters"
 import { MonthHeading } from "@/components/month-picker"
 import { Tag } from "@/components/option-select"
@@ -90,7 +91,7 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
   // The month's renewals still to happen: waiting to be confirmed, or not come yet.
   const [pending, setPending] = useState<Row[]>([])
   const [editing, setEditing] = useState<LedgerRenewal | null>(null)
-  // The paid renewal an extra cost is being added to.
+  // The paid renewal an extra cost is being added to (from Change renewal).
   const [extraFor, setExtraFor] = useState<LedgerRenewal | null>(null)
 
   // Each load counts: one answering after a later one (another month's, another ledger's) is dropped.
@@ -153,12 +154,13 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
     if (!table) return null
     const q = query.trim().toLowerCase()
     const amount = (r: Row) => (r.skipped ? 0 : (r.amount ?? 0))
+    // On one day, by the cycle each is of: an extra cost of the last cycle, paid with the next renewal, before it.
     const by: Record<LedgerOrder, (a: Row, b: Row) => number> = {
-      "date-asc": (a, b) => dayOf(a).localeCompare(dayOf(b)) || a.id - b.id,
-      "date-desc": (a, b) => dayOf(b).localeCompare(dayOf(a)) || b.id - a.id,
+      "date-asc": (a, b) => dayOf(a).localeCompare(dayOf(b)) || a.due_date.localeCompare(b.due_date) || a.id - b.id,
+      "date-desc": (a, b) => dayOf(b).localeCompare(dayOf(a)) || b.due_date.localeCompare(a.due_date) || b.id - a.id,
       "amount-desc": (a, b) => amount(b) - amount(a) || a.id - b.id,
       "amount-asc": (a, b) => amount(a) - amount(b) || a.id - b.id,
-      name: (a, b) => a.name.localeCompare(b.name) || dayOf(a).localeCompare(dayOf(b)),
+      name: (a, b) => a.name.localeCompare(b.name) || dayOf(a).localeCompare(dayOf(b)) || a.due_date.localeCompare(b.due_date),
     }
     // Those cancelled that end (or ended) this month: a row on that day, in place of the renewal that won't come;
     // unless their latest paid renewal is this month's, which says so itself (endNote), not a row of its own.
@@ -298,11 +300,13 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
       className="flex max-w-full min-w-0 items-center gap-2 rounded-md px-1 py-1 text-left outline-none hover:underline hover:decoration-ink/30 hover:underline-offset-2 focus-visible:ring-2 focus-visible:ring-ink/25"
       title={t("Open {name}", { name: r.name })}
     >
-      <RepeatIcon aria-hidden="true" className="size-3.5 shrink-0 text-ink-2" />
+      {/* An extra cost: no renewal's mark (its space kept, the names in line), and a word after its name. */}
+      {r.extra_of ? <span aria-hidden="true" className="size-3.5 shrink-0" /> : <RepeatIcon aria-hidden="true" className="size-3.5 shrink-0 text-ink-2" />}
       {/* Cancelled: its name struck through. */}
       <span className={cn("truncate font-medium", r.note && "max-w-full shrink-0", r.pending === "ended" && "line-through decoration-1")} translate="no">
         {r.name}
       </span>
+      {r.extra_of && <ExtraBadge />}
       {/* The note: what's left beside the name, cut short first. */}
       {r.note && (
         <span className="flex min-w-0 items-center gap-1 text-[12.5px] font-normal text-muted-foreground" title={r.note}>
@@ -345,7 +349,7 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
             aria-label={endsByRefund(subOf(r.subscription_id)!) ? t("Refund") : t("Cancel subscription")}
             title={endsByRefund(subOf(r.subscription_id)!) ? t("Refund") : t("Cancel subscription")}
           >
-            {endsByRefund(subOf(r.subscription_id)!) ? <Undo2Icon aria-hidden="true" className="size-3.5" /> : <CalendarXIcon aria-hidden="true" className="size-3.5" />}
+            {endsByRefund(subOf(r.subscription_id)!) ? <Undo2Icon aria-hidden="true" className="size-3.5" /> : <XIcon aria-hidden="true" className="size-3.5" />}
           </button>
         )}
         {refunds(r) && (
@@ -386,18 +390,6 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
             title={t("Renew early")}
           >
             <CreditCardIcon aria-hidden="true" className="size-3.5" />
-          </button>
-        )}
-        {/* What it came to beyond itself, this cycle (calls past a plan's allowance): an extra cost. */}
-        {editable(r) && !r.extra_of && (
-          <button
-            type="button"
-            onClick={() => setExtraFor(r)}
-            className="pick grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-wash hover:text-ink focus-visible:ring-2 focus-visible:ring-ink/25"
-            aria-label={t("Extra cost")}
-            title={t("Extra cost")}
-          >
-            <PlusIcon aria-hidden="true" className="size-3.5" />
           </button>
         )}
         {editable(r) && (
@@ -481,9 +473,6 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
         </DropdownMenu>
         {canWrite && (
           <>
-            <button type="button" className="pill shrink-0" onClick={() => refund()} title={t("Refund")}>
-              <Undo2Icon aria-hidden="true" /> {t("Refund")}
-            </button>
             <button type="button" className="pill dark shrink-0" onClick={() => setAdding(true)} aria-label={t("New subscription")} title={t("New subscription")}>
               <PlusIcon aria-hidden="true" /> {t("New")}
             </button>

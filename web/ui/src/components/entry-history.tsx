@@ -90,9 +90,9 @@ function HistoryList({ entry, events, currency, className }: { entry: Entry; eve
   const sub = entry.subscription
   const from = sub && (
     <span className="flex items-center gap-1 text-ink-2">
-      <RepeatIcon className="size-3 shrink-0" aria-hidden />
+      {!sub.extra && <RepeatIcon className="size-3 shrink-0" aria-hidden />}
       <span>
-        {tParts("From a renewal of {name}", {
+        {tParts(sub.extra ? "An extra cost of {name}" : "From a renewal of {name}", {
           name: ledger.subscriptions_off ? (
             sub.name
           ) : (

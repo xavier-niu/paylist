@@ -181,9 +181,13 @@ export function LedgerView({ month, setMonth, typeParam = "" }: { month: string;
   const shown = useMemo(() => {
     if (!entries) return []
     const q = query.trim().toLowerCase()
+    // An extra cost of a subscription's last cycle, paid with its next renewal: just before that renewal's entry, that day.
+    const renewalOn = new Map<string, number>()
+    for (const e of entries) if (e.subscription && !e.subscription.extra) renewalOn.set(`${e.subscription.id}|${e.date}`, e.id)
+    const place = (e: Entry) => (e.subscription?.extra ? (renewalOn.get(`${e.subscription.id}|${e.date}`) ?? e.id + 0.5) - 0.5 : e.id)
     const by: Record<Order, (a: Entry, b: Entry) => number> = {
-      "date-asc": (a, b) => a.date.localeCompare(b.date) || a.id - b.id,
-      "date-desc": (a, b) => b.date.localeCompare(a.date) || b.id - a.id,
+      "date-asc": (a, b) => a.date.localeCompare(b.date) || place(a) - place(b),
+      "date-desc": (a, b) => b.date.localeCompare(a.date) || place(b) - place(a),
       "amount-desc": (a, b) => b.amount - a.amount || a.id - b.id,
       "amount-asc": (a, b) => a.amount - b.amount || a.id - b.id,
       name: (a, b) => a.name.localeCompare(b.name) || a.date.localeCompare(b.date),
