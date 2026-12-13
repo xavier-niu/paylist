@@ -290,6 +290,7 @@ export const ZH: Record<string, string> = {
   "How much did I spend on food this month?": "这个月餐饮花了多少？",
   "Compare this month with last month, type by type": "按分类对比本月和上月",
   "What were my three biggest expenses this month?": "本月最大的三笔支出是什么？",
+  "At this rate, what will I spend this month?": "照这个速度，本月预计会花多少？",
   "looking up entries": "正在查找记录",
   "looked up entries": "已查找记录",
   "adding entries": "正在添加记录",

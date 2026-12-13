@@ -7,6 +7,8 @@ Chat with an assistant that works on the open ledger:
 > I got 299 back for the headphones
 >
 > compare this month with last month, type by type
+>
+> at this rate, what will I spend this month?
 
 - **Bring your own key**: Anthropic (Claude), OpenAI, DeepSeek, OpenRouter, Qwen, Moonshot, Ollama, or any other OpenAI-compatible API with tool calling. Keys are stored encrypted on your server and never sent back to the browser.
 - It uses the same [MCP tools](mcp.md) as outside agents, and you see every call it makes, with what went in and what came back.

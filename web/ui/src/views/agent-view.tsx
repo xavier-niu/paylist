@@ -42,6 +42,7 @@ const SUGGESTIONS = () => [
   t("How much did I spend on food this month?"),
   t("Compare this month with last month, type by type"),
   t("What were my three biggest expenses this month?"),
+  t("At this rate, what will I spend this month?"),
 ]
 
 /** Saved messages as the items the page shows. */
