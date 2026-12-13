@@ -151,6 +151,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/chats/{id}", s.requireUser(s.handleDeleteChat))
 	mux.HandleFunc("GET /api/chats/{id}/stream", s.requireUser(s.handleChatStream))
 	mux.HandleFunc("POST /api/chats/{id}/stop", s.requireUser(s.handleStopChat))
+	// A conversation shared with a ledger's members, to read
+	mux.HandleFunc("POST /api/chats/{id}/share", s.withLedger(false, s.handleShareChat))
+	mux.HandleFunc("DELETE /api/chats/{id}/share", s.requireUser(s.handleUnshareChat))
+	mux.HandleFunc("GET /api/shared-chats/{share}", s.requireUser(s.handleSharedChat))
 	mux.HandleFunc("POST /api/agent/chat", s.withLedger(false, s.handleAgentChat))
 
 	// The table as an MCP server (Streamable HTTP), for agents that speak MCP.

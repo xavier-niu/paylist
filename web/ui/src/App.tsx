@@ -24,7 +24,7 @@ import { loadPinyin } from "@/lib/search"
 import * as agentRuns from "@/lib/agent-runs"
 import { useAgentWorking, useLastChat } from "@/lib/agent-runs"
 import { cn } from "@/lib/utils"
-import { AgentView } from "@/views/agent-view"
+import { AgentView, SharedChatView } from "@/views/agent-view"
 import { LoginView } from "@/views/login-view"
 import { SettingsView } from "@/views/settings-view"
 import { OverviewView } from "@/views/overview-view"
@@ -51,7 +51,8 @@ const NAV: { route: Route; label: () => string; icon: LucideIcon }[] = [
 // A fresh page load (a reload, a new tab, the browser reopened) starts the
 // agent on a new conversation: an address naming one opens the page empty.
 // Within the app, the agent page goes back to the one last open (lib/agent-runs).
-if (/^#\/agent\/./.test(location.hash)) history.replaceState(null, "", "#/agent")
+// A shared conversation's link (#/agent/shared/…) is kept, to open it.
+if (/^#\/agent\/./.test(location.hash) && !location.hash.startsWith("#/agent/shared/")) history.replaceState(null, "", "#/agent")
 
 function readRoute(): { route: Route; arg: string; arg2: string } {
   const [, route = "", arg = "", arg2 = ""] = location.hash.split("/")
@@ -536,7 +537,7 @@ export function App() {
             {loc.route === "spending" && <LedgerView month={ledgerMonth} typeParam={loc.arg2} setMonth={(m) => (location.hash = `#/spending/${m}`)} />}
             {loc.route === "overview" && <OverviewView subsOn={subsOn} due={dueSubs.length} tab={loc.arg === "subscriptions" ? "subscriptions" : "spending"} />}
             {loc.route === "subscriptions" && (subsOn ? <SubscriptionsView month={subsMonth} setMonth={(m) => (location.hash = `#/subscriptions/${m}`)} openId={/^\d+$/.test(loc.arg) ? Number(loc.arg) : undefined} due={dueSubs.length} /> : <SubscriptionsOff owner={ledger.role === "owner"} onOpenSettings={() => setLedgerSettings(ledger.id)} />)}
-            {loc.route === "agent" && <AgentView chatId={loc.arg} />}
+            {loc.route === "agent" && (loc.arg === "shared" ? <SharedChatView key={loc.arg2} share={loc.arg2} /> : <AgentView chatId={loc.arg} />)}
             {loc.route === "settings" && <SettingsView />}
           </main>
         </div>

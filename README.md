@@ -25,7 +25,7 @@ Paylist is a spending tracker you run yourself, for you or your household. Write
 - **[Overview](docs/overview.md)**: the month at a glance, against last month and your usual: day by day, by type, by card, and the year.
 - **[Spending](docs/spending.md)**: a month of entries, edited like a spreadsheet. Press N to add one and R for a refund. Amounts take sums (`36.8-0.31`) and other currencies.
 - **[Subscriptions](docs/subscriptions.md)**: what renews, when, and what it costs you a month. Confirm each renewal when it comes; refund, cancel or add an extra cost to any of them.
-- **[Agent](docs/agent.md)**: chat with an assistant that adds, fixes and answers questions about your spending. Bring your own key: Anthropic, OpenAI, DeepSeek, OpenRouter, Qwen, Moonshot, Ollama or any OpenAI-compatible API.
+- **[Agent](docs/agent.md)**: chat with an assistant that adds, fixes and answers questions about your spending, and share a conversation with the people in a ledger. Bring your own key: Anthropic, OpenAI, DeepSeek, OpenRouter, Qwen, Moonshot, Ollama or any OpenAI-compatible API.
 - **[Reports](docs/reports.md)**: a short note on how your day, week or month compares with the usual, and reminders before subscriptions renew, sent to Slack, Discord, Feishu, DingTalk, WeCom, Bark, ntfy or a webhook.
 - **[Ledgers](docs/ledgers.md)**: keep more than one, for the household or a trip, and share them by email with editors and viewers.
 - **[MCP](docs/mcp.md)**: create a token in **Settings → Agent access** and connect Claude Code, Codex, Cursor or any MCP client. It can do whatever you can with your ledgers.

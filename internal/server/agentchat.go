@@ -70,12 +70,7 @@ func (s *Server) handleGetChat(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	var msgs []provider.Message
-	_ = json.Unmarshal(c.Messages, &msgs)
-	for i := range msgs {
-		msgs[i].Raw = nil // the provider's own copy: not needed to show it
-	}
-	out := map[string]any{"chat": c.ChatSummary, "messages": msgs}
+	out := map[string]any{"chat": c.ChatSummary, "messages": shownMessages(c)}
 	// A turn underway: its events come from GET …/stream, from the message
 	// after turn_start on (those saved so far are among them).
 	if run := s.runs.get(currentUser(r.Context()).ID, c.ID); run != nil {
@@ -83,6 +78,87 @@ func (s *Server) handleGetChat(w http.ResponseWriter, r *http.Request) {
 		out["turn_start"] = run.turnStart
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// shownMessages are a conversation's messages as the page shows them.
+func shownMessages(c *store.Chat) []provider.Message {
+	var msgs []provider.Message
+	_ = json.Unmarshal(c.Messages, &msgs)
+	for i := range msgs {
+		msgs[i].Raw = nil // the provider's own copy: not needed to show it
+	}
+	return msgs
+}
+
+// handleShareChat shares a conversation with the members of the ledger open,
+// to read through a link (#/agent/shared/{share_id}); POST again from another
+// ledger to share it with that one instead.
+func (s *Server) handleShareChat(w http.ResponseWriter, r *http.Request) {
+	l := currentLedger(r.Context())
+	share, err := s.opts.Store.ShareChat(r.Context(), currentUser(r.Context()).ID, r.PathValue("id"), l.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "No such conversation.")
+		return
+	}
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"share_id": share, "ledger": map[string]any{"id": l.ID, "name": l.Name, "members": l.Members}})
+}
+
+// handleUnshareChat stops sharing a conversation: its link opens it no more.
+func (s *Server) handleUnshareChat(w http.ResponseWriter, r *http.Request) {
+	if err := s.opts.Store.UnshareChat(r.Context(), currentUser(r.Context()).ID, r.PathValue("id")); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "No such conversation.")
+			return
+		}
+		s.internalError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// handleSharedChat is a conversation shared with a ledger, for its members to
+// read: 404 if no conversation is shared by this link, 403 for someone not in
+// the ledger.
+func (s *Server) handleSharedChat(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r.Context())
+	share := r.PathValue("share")
+	var c *store.Chat
+	var ownerID int64
+	var owner string
+	err := store.ErrNotFound
+	if chatIDRe.MatchString(share) {
+		c, ownerID, owner, err = s.opts.Store.SharedChat(r.Context(), share)
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "This conversation isn't shared, or no longer is.")
+		return
+	}
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	l, err := s.opts.Store.GetLedger(r.Context(), u.ID, c.ShareLedger)
+	if errors.Is(err, store.ErrNotMember) {
+		writeError(w, http.StatusForbidden, "This conversation is shared with a ledger you haven't joined.")
+		return
+	}
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	mine := ownerID == u.ID
+	summary := store.ChatSummary{Title: c.Title, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt}
+	if mine {
+		summary = c.ChatSummary // its own id, to continue it
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"chat": summary, "messages": shownMessages(c), "owner": owner, "mine": mine,
+		"ledger": map[string]any{"id": l.ID, "name": l.Name},
+	})
 }
 
 // handleChatStream follows the turn underway in a conversation, from its

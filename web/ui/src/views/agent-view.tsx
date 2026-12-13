@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react"
-import { ArrowUpIcon, CheckIcon, ChevronRightIcon, FileTextIcon, HistoryIcon, PaperclipIcon, SparklesIcon, SquareIcon, SquarePenIcon, Trash2Icon, UploadIcon, XIcon } from "lucide-react"
+import { ArrowUpIcon, CheckIcon, ChevronRightIcon, FileTextIcon, HistoryIcon, LinkIcon, LockIcon, MessageSquareIcon, PaperclipIcon, Share2Icon, SparklesIcon, SquareIcon, SquarePenIcon, Trash2Icon, UploadIcon, UsersIcon, XIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { useConfirm } from "@/components/confirm"
@@ -8,7 +8,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Loading, Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import * as runs from "@/lib/agent-runs"
-import { api, ApiError, type AgentEvent, type ChatMessage, type ChatSummary, type ToolCall, type ToolResult } from "@/lib/api"
+import { api, ApiError, type AgentEvent, type ChatMessage, type ChatSummary, type SharedChat, type ToolCall, type ToolResult } from "@/lib/api"
 import { ACCEPT, isImage, readAttachments, sizeLabel, type Attachment } from "@/lib/attachments"
 import { renderMarkdown } from "@/lib/markdown"
 import { PRESETS } from "@/lib/presets"
@@ -158,6 +158,54 @@ function ToolLine({ call, result }: { call: ToolCall; result?: ToolResult }) {
         </div>
       )}
     </div>
+  )
+}
+
+/** A conversation's messages: the user's, the agent's replies (the last let out as it streams while running), and its tool calls. */
+function ChatItems({ items, running }: { items: Item[]; running: boolean }) {
+  return (
+    <>
+      {items.map((it, i) => {
+        switch (it.kind) {
+          case "user":
+            return (
+              <div key={i} className="msg-in grid justify-items-end gap-1.5">
+                {it.files && it.files.length > 0 && (
+                  <div className="flex max-w-[85%] flex-wrap justify-end gap-1.5">
+                    {it.files.map((f, j) =>
+                      isImage(f) ? (
+                        <img key={j} src={`data:${f.type};base64,${f.data}`} alt={f.name} title={f.name} className="max-h-44 max-w-60 rounded-[12px] object-cover shadow-[0_0_0_1px_var(--rule)]" />
+                      ) : (
+                        <span key={j} className="flex h-10 max-w-60 items-center gap-2 rounded-[12px] bg-sheet px-3 text-[13px] shadow-[inset_0_0_0_1px_var(--rule-2)]" title={f.name}>
+                          <FileTextIcon className="size-4 shrink-0 text-ink-2" />
+                          <span className="truncate">{f.name}</span>
+                        </span>
+                      ),
+                    )}
+                  </div>
+                )}
+                {it.text && <div className="max-w-[85%] rounded-[18px] bg-wash px-4 py-2.5 text-[14.5px] whitespace-pre-wrap">{it.text}</div>}
+              </div>
+            )
+          case "assistant":
+            return <Reply key={i} text={it.text} streaming={running && i === items.length - 1} />
+          case "tool":
+            return <ToolLine key={i} call={it.call} result={it.result} />
+          case "notice":
+            return (
+              <p key={i} className="text-[13px] text-ink-2">
+                {it.text}
+              </p>
+            )
+          case "error":
+            return (
+              <p key={i} role="alert" className="rounded-[12px] bg-red-wash px-3.5 py-2.5 text-[13.5px] text-red">
+                {it.text}
+              </p>
+            )
+        }
+      })}
+    </>
   )
 }
 
@@ -425,6 +473,7 @@ export function AgentView({ chatId }: { chatId: string }) {
   const thinking = running && (!last || last.kind === "user" || (last.kind === "tool" && !!last.result))
   const active = currentRef.current || chatId
   const empty = !loading && items.length === 0
+  const activeChat = active ? chats.find((c) => c.id === active) : undefined
 
   return (
     <div className="relative mx-auto flex h-[calc(100dvh-var(--bar,0px))] w-full max-w-[1200px] flex-col px-4 pt-5 sm:px-8" {...drag}>
@@ -437,6 +486,7 @@ export function AgentView({ chatId }: { chatId: string }) {
         </div>
       )}
       <PageHeader title={t("Agent")}>
+        {activeChat && <ShareChat chat={activeChat} onChange={loadChats} />}
         <Popover>
           <PopoverTrigger asChild>
             <button type="button" className="pill">
@@ -451,6 +501,7 @@ export function AgentView({ chatId }: { chatId: string }) {
                   <a href={`#/agent/${c.id}`} className={cn("block rounded-[10px] py-2 pr-9 pl-2.5 hover:bg-wash", c.id === active && "bg-wash")} title={c.title}>
                     <span className="flex items-center gap-1.5">
                       <span className="truncate text-[14px]">{c.title}</span>
+                      {c.share_id && <UsersIcon className="size-3 shrink-0 text-ink-2" aria-label={t("Shared")} />}
                       {c.running && <Spinner className="size-3 shrink-0 text-ink-2" aria-label={t("Working")} />}
                     </span>
                     <span className="block text-[12px] text-ink-2">{new Date(c.updated_at).toLocaleDateString(locale(), { day: "numeric", month: "short" })}</span>
@@ -502,46 +553,7 @@ export function AgentView({ chatId }: { chatId: string }) {
               )}
             </div>
           )}
-          {items.map((it, i) => {
-            switch (it.kind) {
-              case "user":
-                return (
-                  <div key={i} className="msg-in grid justify-items-end gap-1.5">
-                    {it.files && it.files.length > 0 && (
-                      <div className="flex max-w-[85%] flex-wrap justify-end gap-1.5">
-                        {it.files.map((f, j) =>
-                          isImage(f) ? (
-                            <img key={j} src={`data:${f.type};base64,${f.data}`} alt={f.name} title={f.name} className="max-h-44 max-w-60 rounded-[12px] object-cover shadow-[0_0_0_1px_var(--rule)]" />
-                          ) : (
-                            <span key={j} className="flex h-10 max-w-60 items-center gap-2 rounded-[12px] bg-sheet px-3 text-[13px] shadow-[inset_0_0_0_1px_var(--rule-2)]" title={f.name}>
-                              <FileTextIcon className="size-4 shrink-0 text-ink-2" />
-                              <span className="truncate">{f.name}</span>
-                            </span>
-                          ),
-                        )}
-                      </div>
-                    )}
-                    {it.text && <div className="max-w-[85%] rounded-[18px] bg-wash px-4 py-2.5 text-[14.5px] whitespace-pre-wrap">{it.text}</div>}
-                  </div>
-                )
-              case "assistant":
-                return <Reply key={i} text={it.text} streaming={running && i === items.length - 1} />
-              case "tool":
-                return <ToolLine key={i} call={it.call} result={it.result} />
-              case "notice":
-                return (
-                  <p key={i} className="text-[13px] text-ink-2">
-                    {it.text}
-                  </p>
-                )
-              case "error":
-                return (
-                  <p key={i} role="alert" className="rounded-[12px] bg-red-wash px-3.5 py-2.5 text-[13.5px] text-red">
-                    {it.text}
-                  </p>
-                )
-            }
-          })}
+          <ChatItems items={items} running={running} />
           {thinking && (
             <p className="msg-in flex items-center gap-2 text-[13.5px]" role="status">
               <span className="stream-caret !ml-0" aria-hidden="true" />
@@ -642,6 +654,175 @@ export function AgentView({ chatId }: { chatId: string }) {
         </div>
       </form>
       {confirmEl}
+    </div>
+  )
+}
+
+/** The address that opens a shared conversation, for the members of its ledger. */
+const shareLink = (share: string) => `${location.origin}${location.pathname}#/agent/shared/${share}`
+
+/**
+ * Share, for the conversation open: shares it with the people in the ledger
+ * open, to read through a link, and copies the link; once shared, the link
+ * again, and stop sharing.
+ */
+function ShareChat({ chat, onChange }: { chat: ChatSummary; onChange: () => void }) {
+  const { ledger, ledgers } = useApp()
+  const [busy, setBusy] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const linkRef = useRef<HTMLInputElement>(null)
+  const shared = !!chat.share_id
+  const withName = ledgers.find((l) => l.id === chat.share_ledger)?.name ?? t("a ledger you've left")
+
+  const copy = async (link: string) => {
+    try {
+      await navigator.clipboard.writeText(link)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+      return true
+    } catch {
+      linkRef.current?.select()
+      toast.error(t("Copying isn't allowed here. Select the text and copy it."))
+      return false
+    }
+  }
+  const share = async () => {
+    setBusy(true)
+    try {
+      const r = await api.shareChat(chat.id)
+      onChange()
+      if (await copy(shareLink(r.share_id))) toast.success(t("Link copied. The people in {ledger} can read this conversation.", { ledger: r.ledger.name }))
+    } catch (e) {
+      toast.error((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const stop = async () => {
+    setBusy(true)
+    try {
+      await api.unshareChat(chat.id)
+      onChange()
+      toast.success(t("No longer shared. Its link opens nothing now."))
+    } catch (e) {
+      toast.error((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button type="button" className="pill">
+          {shared ? <UsersIcon /> : <Share2Icon />} {shared ? t("Shared") : t("Share")}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent data-sheet align="end" sideOffset={8} className="w-[22rem] gap-3 rounded-[14px] border border-rule-2 p-4 shadow-[0_16px_48px_rgb(0_0_0/.18)] ring-0">
+        {!shared ? (
+          <>
+            <div className="grid gap-1">
+              <h2 className="text-[14px] font-semibold">{t("Share this conversation")}</h2>
+              <p className="text-[13px] text-ink-2">{t("The people in {ledger} can read it through a link, signed in. They can't continue it, and no one else can open it.", { ledger: ledger.name })}</p>
+              {ledger.members <= 1 && <p className="text-[13px] text-ink-2">{t("Only you are in {ledger} so far: share the ledger in its settings to let others in.", { ledger: ledger.name })}</p>}
+            </div>
+            <button type="button" className="btn justify-self-start" onClick={() => void share()} disabled={busy}>
+              <LinkIcon /> {t("Share and copy link")}
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="grid gap-1">
+              <h2 className="text-[14px] font-semibold">{t("Shared with {ledger}", { ledger: withName })}</h2>
+              <p className="text-[13px] text-ink-2">{t("Its people can read it, as it goes on, but not continue it.")}</p>
+            </div>
+            <div className="flex gap-2">
+              <input ref={linkRef} className="field min-w-0 flex-1 !text-[12.5px]" readOnly value={shareLink(chat.share_id!)} onFocus={(e) => e.currentTarget.select()} aria-label={t("Link")} />
+              <button type="button" className="btn quiet !h-[34px] shrink-0" onClick={() => void copy(shareLink(chat.share_id!))}>
+                {copied && <CheckIcon />} {copied ? t("Copied") : t("Copy")}
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {chat.share_ledger !== ledger.id && (
+                <button type="button" className="btn quiet" onClick={() => void share()} disabled={busy}>
+                  {t("Share with {ledger} instead", { ledger: ledger.name })}
+                </button>
+              )}
+              <button type="button" className="btn danger" onClick={() => void stop()} disabled={busy}>
+                {t("Stop sharing")}
+              </button>
+            </div>
+          </>
+        )}
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+/**
+ * A conversation shared with a ledger, opened from its link: to read, for
+ * the people in the ledger. Someone who hasn't joined it is told so (403).
+ */
+export function SharedChatView({ share }: { share: string }) {
+  const [data, setData] = useState<SharedChat | null>(null)
+  const [failed, setFailed] = useState<{ status: number; message: string } | null>(null)
+  useEffect(() => {
+    let live = true
+    api
+      .sharedChat(share)
+      .then((d) => live && setData(d))
+      .catch((e) => live && setFailed({ status: e instanceof ApiError ? e.status : 0, message: (e as Error).message }))
+    return () => {
+      live = false
+    }
+  }, [share])
+  const items = useMemo(() => (data ? toItems(data.messages) : []), [data])
+
+  return (
+    <div className="relative mx-auto flex h-[calc(100dvh-var(--bar,0px))] w-full max-w-[1200px] flex-col px-4 pt-5 sm:px-8">
+      <PageHeader
+        title={data ? data.chat.title : t("Shared conversation")}
+        meta={data && (data.mine ? t("Yours, shared with {ledger}", { ledger: data.ledger.name }) : t("Shared by {name} with {ledger}", { name: data.owner, ledger: data.ledger.name }))}
+      >
+        {data?.mine && (
+          <a href={`#/agent/${data.chat.id}`} className="pill">
+            <MessageSquareIcon /> {t("Continue")}
+          </a>
+        )}
+        <a href="#/agent" className="pill">
+          <SquarePenIcon /> {t("New chat")}
+        </a>
+      </PageHeader>
+
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto grid max-w-[760px] grid-cols-[minmax(0,1fr)] gap-4 py-6">
+          {!data && !failed && (
+            <Loading className="grid gap-4">
+              <Skeleton className="ml-auto h-10 w-2/5 rounded-[18px]" />
+              <span className="grid gap-2.5">
+                <Skeleton className="w-4/5" />
+                <Skeleton className="w-3/5" />
+                <Skeleton className="w-2/3" />
+              </span>
+            </Loading>
+          )}
+          {failed && (
+            <div role="alert" className="grid justify-items-center pt-[12vh] text-center">
+              <span className="grid size-12 place-items-center rounded-[14px] bg-sheet shadow-[inset_0_0_0_1px_var(--rule-2)]">
+                {failed.status === 403 ? <LockIcon className="size-5" /> : <LinkIcon className="size-5" />}
+              </span>
+              <h2 className="mt-4 text-[15px] font-semibold">
+                {failed.status === 403 ? t("403 Forbidden") : failed.status === 404 ? t("Not found") : t("Can't open this conversation")}
+              </h2>
+              <p className="mt-1.5 max-w-[420px] text-[13.5px] text-ink-2">
+                {failed.status === 403 ? `${failed.message} ${t("Ask its owner to add you to the ledger.")}` : failed.message}
+              </p>
+            </div>
+          )}
+          {data && <ChatItems items={items} running={false} />}
+        </div>
+      </div>
+      {data && <p className="mx-auto w-full max-w-[760px] pt-2 pb-4 text-center text-[12.5px] text-ink-2">{t("Shared to read: it can't be continued here.")}</p>}
     </div>
   )
 }

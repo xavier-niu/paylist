@@ -460,6 +460,20 @@ export interface ChatSummary {
   updated_at: string
   /** A turn is underway (it runs on when the page goes). */
   running?: boolean
+  /** Shared with the members of a ledger, to read: the link's id (#/agent/shared/{id}), and the ledger. */
+  share_id?: string
+  share_ledger?: number
+}
+
+/** A conversation shared with a ledger, as one of its members reads it. */
+export interface SharedChat {
+  chat: ChatSummary
+  messages: ChatMessage[]
+  /** Whose it is: their name, or email. */
+  owner: string
+  /** It's the reader's own (chat.id is there, to continue it). */
+  mine: boolean
+  ledger: { id: number; name: string }
 }
 
 export type AgentEvent =
@@ -631,6 +645,11 @@ export const api = {
   /** A conversation; while a turn is underway, `turn_start` is where its replies begin (follow them with chatStream). */
   chat: (id: string) => request<{ chat: ChatSummary; messages: ChatMessage[]; running?: boolean; turn_start?: number }>("GET", `/api/chats/${id}`),
   deleteChat: (id: string) => request<{ ok: boolean }>("DELETE", `/api/chats/${id}`),
+  /** Shares a conversation with the members of the ledger open, to read; again from another ledger, with that one instead. */
+  shareChat: (id: string) => request<{ share_id: string; ledger: { id: number; name: string; members: number } }>("POST", `/api/chats/${id}/share`, {}),
+  unshareChat: (id: string) => request<{ ok: boolean }>("DELETE", `/api/chats/${id}/share`),
+  /** A conversation shared with a ledger: 403 for someone who hasn't joined it, 404 when it isn't shared. */
+  sharedChat: (share: string) => request<SharedChat>("GET", `/api/shared-chats/${encodeURIComponent(share)}`),
   /** Stops the turn underway in a conversation. */
   stopChat: (id: string) => request<{ ok: boolean }>("POST", `/api/chats/${id}/stop`, {}),
 

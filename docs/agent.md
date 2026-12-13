@@ -14,6 +14,17 @@ Chat with an assistant that works on the open ledger:
 - It uses the same [MCP tools](mcp.md) as outside agents, and you see every call it makes, with what went in and what came back.
 - It works in the background: leave the page, or close it, and the turn goes on. The sidebar shows the agent at work, and a note says when it has replied. A turn that makes no progress for five minutes is closed.
 - Conversations are saved as they go, so you can pick one up later.
+- **Share** a conversation with the people in a ledger: they read it through a link, but can't continue it.
+
+## Sharing a conversation
+
+**Share**, above a conversation, shares it with the people in the ledger open, and copies its link (`#/agent/shared/…`). Whoever opens the link signs in, and reads the conversation as it is then, later turns included, with the tool calls. Only its owner continues it.
+
+- Only the people in that ledger, whatever their role, can open it, and only while they're in it. Anyone else is told it's shared with a ledger they haven't joined (403 Forbidden).
+- **Stop sharing** turns the link off. Shared again later, the conversation gets a new link, so the old one stays dead.
+- With another ledger open, **Share with … instead** moves the share to that ledger, keeping the link.
+- What the agent read from your other ledgers in the conversation is in it too: share with that in mind.
+- Deleting the conversation, or the ledger, ends the share.
 
 ## Through OpenRouter
 

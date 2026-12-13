@@ -833,3 +833,90 @@ func TestModelRouting(t *testing.T) {
 		t.Errorf("routing that says nothing: %+v", r)
 	}
 }
+
+// A conversation shared with a ledger: its members read it through the link,
+// others get 403, and once it stops being shared, the link opens nothing.
+func TestSharedChat(t *testing.T) {
+	e := newEnv(t)
+	owner := e.signIn(t, "owner@example.com")
+	member := e.signIn(t, "member@example.com")
+	stranger := e.signIn(t, "stranger@example.com")
+
+	home := decodeJSON[struct {
+		Current int64 `json:"current"`
+	}](t, e.do(t, owner, "GET", "/api/ledgers", nil)).Current
+	if _, err := e.st.AddLedgerMember(t.Context(), home, "member@example.com", "viewer"); err != nil {
+		t.Fatal(err)
+	}
+	events := readEvents(t, e.doIn(t, owner, home, "POST", "/api/agent/chat", map[string]any{"message": "add Coffee 12.5 Food Cash"}))
+	chatID := events[0]["id"].(string)
+
+	// Only its own conversations can be shared.
+	if code := status(t, e.doIn(t, member, home, "POST", "/api/chats/"+chatID+"/share", map[string]any{})); code != 404 {
+		t.Errorf("sharing someone else's: %d", code)
+	}
+	shared := decodeJSON[struct {
+		ShareID string `json:"share_id"`
+	}](t, e.doIn(t, owner, home, "POST", "/api/chats/"+chatID+"/share", map[string]any{}))
+	if shared.ShareID == "" {
+		t.Fatal("no link")
+	}
+	again := decodeJSON[struct {
+		ShareID string `json:"share_id"`
+	}](t, e.doIn(t, owner, home, "POST", "/api/chats/"+chatID+"/share", map[string]any{}))
+	if again.ShareID != shared.ShareID {
+		t.Errorf("sharing again changed the link: %s, %s", shared.ShareID, again.ShareID)
+	}
+	list := decodeJSON[[]store.ChatSummary](t, e.do(t, owner, "GET", "/api/chats", nil))
+	if len(list) != 1 || list[0].ShareID != shared.ShareID || list[0].ShareLedger != home {
+		t.Errorf("listed share: %+v", list)
+	}
+
+	type sharedChat struct {
+		Chat     store.ChatSummary `json:"chat"`
+		Messages []map[string]any  `json:"messages"`
+		Owner    string            `json:"owner"`
+		Mine     bool              `json:"mine"`
+	}
+	got := decodeJSON[sharedChat](t, e.do(t, member, "GET", "/api/shared-chats/"+shared.ShareID, nil))
+	if got.Chat.Title != "add Coffee 12.5 Food Cash" || len(got.Messages) == 0 || got.Owner != "owner@example.com" || got.Mine || got.Chat.ID != "" {
+		t.Errorf("as a member: %+v", got)
+	}
+	if mine := decodeJSON[sharedChat](t, e.do(t, owner, "GET", "/api/shared-chats/"+shared.ShareID, nil)); !mine.Mine || mine.Chat.ID != chatID {
+		t.Errorf("as its owner: %+v", mine)
+	}
+	if code := status(t, e.do(t, stranger, "GET", "/api/shared-chats/"+shared.ShareID, nil)); code != 403 {
+		t.Errorf("not in the ledger: %d", code)
+	}
+	// A member doesn't continue it.
+	if code := status(t, e.do(t, member, "POST", "/api/agent/chat", map[string]any{"chat_id": chatID, "message": "hi"})); code != 404 {
+		t.Errorf("continuing someone else's: %d", code)
+	}
+	if code := status(t, e.do(t, member, "GET", "/api/shared-chats/nothing", nil)); code != 404 {
+		t.Errorf("a made-up link: %d", code)
+	}
+
+	// Left the ledger: no longer.
+	if err := e.st.RemoveLedgerMember(t.Context(), home, decodeJSON[struct {
+		User store.User `json:"user"`
+	}](t, e.do(t, member, "GET", "/api/me", nil)).User.ID); err != nil {
+		t.Fatal(err)
+	}
+	if code := status(t, e.do(t, member, "GET", "/api/shared-chats/"+shared.ShareID, nil)); code != 403 {
+		t.Errorf("after leaving: %d", code)
+	}
+
+	if code := status(t, e.do(t, owner, "DELETE", "/api/chats/"+chatID+"/share", map[string]any{})); code != 200 {
+		t.Fatalf("stop sharing: %d", code)
+	}
+	if code := status(t, e.do(t, owner, "GET", "/api/shared-chats/"+shared.ShareID, nil)); code != 404 {
+		t.Errorf("after it stopped being shared: %d", code)
+	}
+	// Shared again, it has a new link.
+	third := decodeJSON[struct {
+		ShareID string `json:"share_id"`
+	}](t, e.doIn(t, owner, home, "POST", "/api/chats/"+chatID+"/share", map[string]any{}))
+	if third.ShareID == "" || third.ShareID == shared.ShareID {
+		t.Errorf("shared again: %q", third.ShareID)
+	}
+}

@@ -356,6 +356,11 @@ var migrations = []string{
 		renewal         TEXT NOT NULL,
 		deleted_at      TEXT NOT NULL
 	);`,
+	// An agent conversation shared with the members of a ledger, to read: the
+	// link's own id (a new one each time it's shared), and the ledger.
+	`ALTER TABLE agent_chats ADD COLUMN share_id TEXT;
+	ALTER TABLE agent_chats ADD COLUMN share_ledger INTEGER REFERENCES ledgers(id) ON DELETE SET NULL;
+	CREATE UNIQUE INDEX agent_chats_share ON agent_chats(share_id) WHERE share_id IS NOT NULL;`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {
