@@ -164,6 +164,7 @@ func (s *Server) Handler() http.Handler {
 	}
 
 	if s.opts.Static != nil {
+		mux.HandleFunc("GET /{$}", s.handleIndex)
 		mux.Handle("GET /", http.FileServerFS(s.opts.Static))
 	}
 	return s.logRequests(csrfGuard(mux))

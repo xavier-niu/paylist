@@ -9,6 +9,18 @@
   <script src="./theme.js"></script>
   <title>Paylist</title>
   <meta name="description" content="A monthly spending table with statistics, an MCP server, and an agent that works on it with your own AI key.">
+  <!-- The card a shared link shows (iMessage, Slack, …). The server makes the
+       image's address absolute (internal/server/page.go). -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Paylist">
+  <meta property="og:title" content="Paylist">
+  <meta property="og:description" content="Your spending, one month at a time: a table, statistics, subscriptions and an AI agent.">
+  <meta property="og:image" content="./og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Paylist: a month's spending, its total and a table of entries">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2' y='2' width='20' height='20' rx='5' fill='%23202020'/%3E%3Crect x='5.5' y='6.6' width='13' height='2.2' rx='1.1' fill='%23fff' opacity='0.32'/%3E%3Crect x='5.5' y='10.9' width='9' height='2.2' rx='1.1' fill='%23fff' opacity='0.22'/%3E%3Crect x='5.5' y='15.2' width='11' height='2.2' rx='1.1' fill='%23fff' opacity='0.22'/%3E%3Cg transform='translate%2812 12%29 scale%280.6%29 translate%28-12 -12%29' fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cg stroke='%23202020' stroke-width='4.4'%3E%3Cpath d='M12 2v20'/%3E%3Cpath d='M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6'/%3E%3C/g%3E%3Cg stroke='%23fff' stroke-width='2.6'%3E%3Cpath d='M12 2v20'/%3E%3Cpath d='M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E">
 </head>
 <body>

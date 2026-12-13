@@ -68,7 +68,7 @@ Everything lives in the data directory: `paylist.db`, and `secret.key`, which en
 | `PAYLIST_SECRET` | generated into `secret.key` | 32-byte key (hex or base64) that encrypts stored API keys |
 | `PAYLIST_ADMIN_EMAIL`, `PAYLIST_ADMIN_PASSWORD` | unset | Create this admin on first start (only while there are no accounts) |
 | `PAYLIST_SECURE_COOKIES=1` | off | Mark the session cookie `Secure`; set it when serving over HTTPS |
-| `PAYLIST_PUBLIC_URL` | from the requests | How people reach the server: the MCP address, and the link at the end of a report. Without it, the address the app was last opened at |
+| `PAYLIST_PUBLIC_URL` | from the requests | How people reach the server: the MCP address, the link at the end of a report, and the image of a shared link's card. Without it, the address the app was last opened at |
 | `-static` / `PAYLIST_STATIC_DIR` | embedded | Serve the web app from a directory instead, such as `web/dist` |
 | `PAYLIST_DEV_FAKE=1` | off | Offer the offline demo model. For demos and tests only |
 | `PAYLIST_DEMO_SEED=1` | off | Fill the `PAYLIST_ADMIN_EMAIL` account's empty ledger with demo data |

@@ -27,6 +27,15 @@ web/ui/             the web app: React, TypeScript, Tailwind CSS and shadcn/ui,
 web/embed.go        embeds web/dist into the binary
 ```
 
+### The link card
+
+A link to Paylist shared in iMessage, Slack and the like shows a card: the
+Open Graph tags in `web/ui/index.html`, the image `web/ui/public/og.png`
+(1200×630) and the home-screen icon `web/ui/public/apple-touch-icon.png`
+(180×180). Previews want the image at a full address, so the server serves
+the page itself (`internal/server/page.go`) and swaps `./og.png` for one
+under `PAYLIST_PUBLIC_URL`, or the address the request came to.
+
 ## Rules
 
 See [AGENTS.md](../AGENTS.md): MCP gets every ability the app has, every string shown is translated, the database changes only by a new migration, and the checks that must pass.

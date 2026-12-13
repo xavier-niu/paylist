@@ -39,7 +39,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	static := fstest.MapFS{"index.html": {Data: []byte("<!doctype html><title>Paylist</title>")}}
+	static := fstest.MapFS{"index.html": {Data: []byte(`<!doctype html><title>Paylist</title><meta property="og:image" content="./og.png">`)}}
 	// A stand-in for the exchange rate services, so tests stay off the network.
 	rates := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/f/2026-11-20" && r.URL.Query().Get("base") == "USD" {
