@@ -94,6 +94,21 @@ export interface Config {
   turnstile_site_key: string
 }
 
+/** The server's settings an admin keeps; locked: set by the server's environment, which wins. */
+export interface ServerSettings {
+  public_url: { value: string; locked: boolean }
+  allow_private_urls: { value: boolean; locked: boolean }
+  /** The secret is never sent: only whether there is one. */
+  turnstile: { site_key: string; has_secret: boolean; locked: boolean }
+}
+
+export interface ServerSettingsInput {
+  public_url?: string
+  allow_private_urls?: boolean
+  /** On, or new keys: with a token from the widget drawn with site_key. */
+  turnstile?: { off: true } | { site_key: string; secret?: string; token: string }
+}
+
 export interface Entry {
   id: number
   name: string
@@ -566,6 +581,8 @@ export const api = {
   /** An admin naming an account (unique; empty shows the email). */
   setUserName: (id: number, name: string) => request<User>("PUT", `/api/admin/users/${id}/name`, { name }),
   resetPassword: (id: number, password: string) => request<{ ok: boolean }>("PUT", `/api/admin/users/${id}/password`, { password }),
+  serverSettings: () => request<ServerSettings>("GET", "/api/admin/settings"),
+  saveServerSettings: (body: ServerSettingsInput) => request<ServerSettings>("PUT", "/api/admin/settings", body),
   deleteUser: (id: number) => request<{ ok: boolean }>("DELETE", `/api/admin/users/${id}`),
 
   entries: (month: string) => request<{ month: string; entries: Entry[] }>("GET", "/api/entries" + q({ month })),

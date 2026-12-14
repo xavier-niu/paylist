@@ -28,11 +28,11 @@ func TestTransport(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("secret")) }))
 	defer srv.Close()
 
-	_, err := (&http.Client{Transport: Transport(false)}).Get(srv.URL)
+	_, err := (&http.Client{Transport: Transport(func() bool { return false })}).Get(srv.URL)
 	if !errors.Is(err, ErrBlocked) {
 		t.Fatalf("loopback reached: %v", err)
 	}
-	res, err := (&http.Client{Transport: Transport(true)}).Get(srv.URL)
+	res, err := (&http.Client{Transport: Transport(func() bool { return true })}).Get(srv.URL)
 	if err != nil {
 		t.Fatalf("allowed: %v", err)
 	}

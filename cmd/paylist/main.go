@@ -5,6 +5,8 @@
 //	paylist user list
 //	paylist user passwd -email you@example.com
 //	paylist user delete -email you@example.com
+//	paylist settings show
+//	paylist settings turnstile off
 package main
 
 import (
@@ -44,6 +46,8 @@ func main() {
 		err = serve(args)
 	case "user":
 		err = userCmd(args)
+	case "settings":
+		err = settingsCmd(args)
 	case "help", "-h", "--help":
 		usage()
 	default:
@@ -63,6 +67,8 @@ func usage() {
   paylist user list
   paylist user passwd -email EMAIL
   paylist user delete -email EMAIL
+  paylist settings show
+  paylist settings turnstile off   stop asking "Verify you are human", when sign-in is stuck on it
 
 Environment:
   PAYLIST_ADDR            listen address (default 127.0.0.1:8080)
@@ -73,14 +79,16 @@ Environment:
   PAYLIST_SECURE_COOKIES  set to 1 to always mark the session cookie Secure (it is over TLS, or behind
                             a proxy sending X-Forwarded-Proto: https)
   PAYLIST_PUBLIC_URL      how people reach the server (e.g. https://pay.example.com): the MCP address,
-                            and reports' links (else the address the app was last opened at)
+                            and reports' links (else Settings → Server's, else the address the app
+                            was last opened at)
   PAYLIST_TURNSTILE_SITE_KEY, PAYLIST_TURNSTILE_SECRET
                           Cloudflare Turnstile keys: ask "Verify you are human" on sign-in
+                            (else as set in Settings → Server)
   PAYLIST_TRUSTED_PROXIES addresses or CIDR ranges of the reverse proxies whose X-Forwarded-For and
                             X-Forwarded-Proto are believed (default: any on loopback or a private address)
   PAYLIST_ALLOW_PRIVATE_URLS
-                          set to 1 to let channels and AI models be on private addresses
-                            (a local ntfy or Ollama); otherwise only public ones are reached
+                          1 lets channels and AI models be on private addresses (a local ntfy or
+                            Ollama), 0 keeps them to public ones (else as set in Settings → Server)
   PAYLIST_PASSWORD        password for "user add" / "user passwd" instead of a prompt
   PAYLIST_DEV_FAKE        set to 1 to offer the offline demo model (demos and tests only)
   PAYLIST_DEMO_SEED       set to 1 to fill the PAYLIST_ADMIN_EMAIL account's empty table with demo data
@@ -147,11 +155,20 @@ func serve(args []string) error {
 	if err != nil {
 		return err
 	}
+	var allowPrivate *bool // unset: Settings → Server says
+	switch v := os.Getenv("PAYLIST_ALLOW_PRIVATE_URLS"); v {
+	case "":
+	case "1", "0":
+		b := v == "1"
+		allowPrivate = &b
+	default:
+		return fmt.Errorf("PAYLIST_ALLOW_PRIVATE_URLS is %q: use 1 or 0", v)
+	}
 	app := server.New(server.Options{
 		Store: st, Static: static, AllowFake: allowFake, Logger: logger,
 		SecureCookies:    os.Getenv("PAYLIST_SECURE_COOKIES") == "1",
 		PublicURL:        os.Getenv("PAYLIST_PUBLIC_URL"),
-		AllowPrivateURLs: os.Getenv("PAYLIST_ALLOW_PRIVATE_URLS") == "1",
+		AllowPrivateURLs: allowPrivate,
 		TrustedProxies:   proxies,
 		Turnstile:        server.NewTurnstile(os.Getenv("PAYLIST_TURNSTILE_SITE_KEY"), os.Getenv("PAYLIST_TURNSTILE_SECRET")),
 	})
@@ -328,6 +345,58 @@ func userCmd(args []string) error {
 		return fmt.Errorf("unknown user subcommand %q", sub)
 	}
 	return nil
+}
+
+// settingsCmd shows the server's settings kept in Settings → Server, or
+// turns Turnstile off: the way back in when sign-in is stuck on it. A running
+// server takes the change within a minute.
+func settingsCmd(args []string) error {
+	fl := flag.NewFlagSet("settings", flag.ExitOnError)
+	dataDir := fl.String("data", envOr("PAYLIST_DATA", "data"), "data directory")
+	var words []string // flags go before the words or after them
+	for _ = fl.Parse(args); fl.NArg() > 0; _ = fl.Parse(args) {
+		words, args = append(words, fl.Arg(0)), fl.Args()[1:]
+	}
+	args = words
+	st, err := openStore(*dataDir)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	ctx := context.Background()
+	kept, err := st.ServerSettings(ctx)
+	if err != nil {
+		return err
+	}
+	switch strings.Join(args, " ") {
+	case "show", "":
+		turnstile := "off"
+		if kept.TurnstileSiteKey != "" {
+			turnstile = "on, site key " + kept.TurnstileSiteKey
+		}
+		fmt.Printf("Public URL:          %s\nPrivate addresses:   %v\nTurnstile:           %s\n", orNone(kept.SiteURL), kept.AllowPrivateURLs, turnstile)
+		fmt.Println("(Environment variables, when set, win over these.)")
+	case "turnstile off":
+		kept.TurnstileSiteKey, kept.TurnstileSecret = "", ""
+		if err := st.SaveServerSettings(ctx, kept); err != nil {
+			return err
+		}
+		fmt.Println("Turned Turnstile off; a running server stops asking within a minute.")
+		if os.Getenv("PAYLIST_TURNSTILE_SITE_KEY") != "" {
+			fmt.Println("PAYLIST_TURNSTILE_SITE_KEY is set here too: unset it where Paylist runs, and restart it.")
+		}
+	default:
+		usage()
+		return fmt.Errorf("unknown settings command %q", strings.Join(args, " "))
+	}
+	return nil
+}
+
+func orNone(v string) string {
+	if v == "" {
+		return "(none)"
+	}
+	return v
 }
 
 // readPassword takes PAYLIST_PASSWORD, prompts without echo on a terminal, or

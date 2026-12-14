@@ -42,4 +42,4 @@ With an AI model chosen in Settings and the switch on, the note ends with a shor
 - A monthly one also sets the month in its year, against last year's same months.
 - Before writing, it can look into the ledger (its entries and months before) through the MCP tools that only read it, and only into this ledger, not your others.
 - When the provider can't be reached, fails on its side or limits requests, Paylist tries again twice, 10 and 30 seconds later. If the suggestion still can't be written, the report goes out with a line saying why in its place (the provider down, the API key turned down, …).
-- The report ends with a link to the agent page, to ask more: the address set by `PAYLIST_PUBLIC_URL`, or else the one Paylist was last opened at.
+- The report ends with a link to the agent page, to ask more: the public URL set (in **Settings → Server**, or `PAYLIST_PUBLIC_URL`), or else the address Paylist was last opened at.

@@ -7,11 +7,12 @@ import { PageHeader } from "@/components/month-picker"
 import { ChannelDialog, kindName } from "@/components/channel-dialog"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Spinner } from "@/components/ui/spinner"
-import { api, type AgentToken, type Channel, type User } from "@/lib/api"
+import { useTurnstile } from "@/components/turnstile"
+import { api, type AgentToken, type Channel, type ServerSettings, type User } from "@/lib/api"
 import { PRESETS } from "@/lib/presets"
 import { applyTheme, useApp } from "@/lib/state"
 import { cn } from "@/lib/utils"
-import { lang, locale, setLanguage, t, tParts, type LangPref } from "@/lib/i18n"
+import { lang, locale, setLanguage, t, tParts, useLang, type LangPref } from "@/lib/i18n"
 
 /** One group of settings: its name above, the controls in a card. */
 function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
@@ -636,6 +637,175 @@ function MembersSection() {
   )
 }
 
+// ---------------------------------------------------------------- admin: the server
+
+/** Under a setting the server's environment sets: why it can't be changed here. */
+function SetOnServer({ name }: { name: string }) {
+  return <p className="text-[12.5px] text-muted-foreground">{tParts("Set on the server with {name}.", { name: <code className="font-mono">{name}</code> })}</p>
+}
+
+/**
+ * The server's settings, for admins: its public URL, whether channels and AI
+ * models may be on private addresses, and Cloudflare Turnstile on sign-in,
+ * turned on (or its keys changed) only after passing its check with the new keys.
+ */
+function ServerSection() {
+  const [s, setS] = useState<ServerSettings | null>(null)
+  const [url, setUrl] = useState("")
+  const [siteKey, setSiteKey] = useState("")
+  const [secret, setSecret] = useState("")
+  const [trial, setTrial] = useState("") // the site key the check is drawn with
+  const [busy, setBusy] = useState(false)
+  const human = useTurnstile(trial, useLang())
+  const [ask, confirmEl] = useConfirm()
+
+  const show = (next: ServerSettings) => {
+    setS(next)
+    setUrl(next.public_url.value)
+    setSiteKey(next.turnstile.site_key)
+  }
+  useEffect(() => {
+    api.serverSettings().then(show).catch((e) => toast.error((e as Error).message))
+  }, [])
+  if (!s) return null
+
+  const save = async (body: Parameters<typeof api.saveServerSettings>[0], done: string) => {
+    setBusy(true)
+    try {
+      show(await api.saveServerSettings(body))
+      toast.success(done)
+      return true
+    } catch (e) {
+      toast.error((e as Error).message)
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+  const on = s.turnstile.site_key !== ""
+  const keysChanged = siteKey.trim() !== s.turnstile.site_key || secret.trim() !== ""
+  const saveKeys = async () => {
+    const ok = await save({ turnstile: { site_key: siteKey.trim(), secret: secret.trim() || undefined, token: human.token } }, on ? t("Saved the new keys.") : t("Sign-in now asks to verify you are human."))
+    if (ok) {
+      setSecret("")
+      setTrial("")
+    } else human.reset()
+  }
+
+  return (
+    <Section id="server" title={t("Server")}>
+      <div className="grid gap-7">
+        <form
+          className="grid gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void save({ public_url: url }, t("Saved the public URL."))
+          }}
+        >
+          <Field label={t("Public URL")} htmlFor="server-url">
+            <div className="flex gap-2">
+              <input id="server-url" className="field" type="url" placeholder="https://pay.example.com" value={url} disabled={s.public_url.locked} onChange={(e) => setUrl(e.target.value)} />
+              {!s.public_url.locked && (
+                <button type="submit" className="btn quiet" disabled={busy || url.trim().replace(/\/+$/, "") === s.public_url.value}>
+                  {t("Save")}
+                </button>
+              )}
+            </div>
+          </Field>
+          {s.public_url.locked ? (
+            <SetOnServer name="PAYLIST_PUBLIC_URL" />
+          ) : (
+            <p className="text-[12.5px] text-muted-foreground">{t("Where people open Paylist: the address in reports' links and for agents. Empty: the address it was last opened at.")}</p>
+          )}
+        </form>
+
+        <div className="grid gap-2">
+          <label className="flex items-center gap-2 text-[13.5px]">
+            <Checkbox
+              id="server-private"
+              checked={s.allow_private_urls.value}
+              disabled={s.allow_private_urls.locked || busy}
+              onCheckedChange={(c) => void save({ allow_private_urls: !!c }, c ? t("Channels and AI models may now use private addresses.") : t("Channels and AI models now use public addresses only."))}
+            />
+            {t("Let channels and AI models use private addresses, such as a local ntfy or Ollama")}
+          </label>
+          {s.allow_private_urls.locked ? (
+            <SetOnServer name="PAYLIST_ALLOW_PRIVATE_URLS" />
+          ) : (
+            <p className="text-[12.5px] text-muted-foreground">{t("Off, Paylist connects only to public internet addresses for them, so nobody can use it to reach the server's own network.")}</p>
+          )}
+        </div>
+
+        <div className="grid gap-3">
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="label">{t("Verify you are human (Cloudflare Turnstile)")}</span>
+            <span className={cn("text-[12.5px]", on ? "font-medium text-good" : "text-muted-foreground")}>{on ? t("On") : t("Off")}</span>
+          </div>
+          {s.turnstile.locked ? (
+            <SetOnServer name="PAYLIST_TURNSTILE_SITE_KEY" />
+          ) : (
+            <>
+              <p className="text-[12.5px] text-muted-foreground">
+                {t("Asked on sign-in. In Cloudflare, add a Turnstile widget with this site's hostname, and enter its keys. You pass the check with them before they're saved, so wrong keys can't lock anyone out.")}
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label={t("Site key")} htmlFor="server-ts-key">
+                  <input id="server-ts-key" className="field font-mono" autoComplete="off" spellCheck={false} value={siteKey} onChange={(e) => (setSiteKey(e.target.value), setTrial(""))} />
+                </Field>
+                <Field label={t("Secret key")} htmlFor="server-ts-secret">
+                  <input
+                    id="server-ts-secret"
+                    className="field font-mono"
+                    type="password"
+                    autoComplete="off"
+                    placeholder={s.turnstile.has_secret ? t("Kept; enter a new one to change it") : ""}
+                    value={secret}
+                    onChange={(e) => (setSecret(e.target.value), setTrial(""))}
+                  />
+                </Field>
+              </div>
+              {trial && <div ref={human.ref} className="min-h-[65px]" />}
+              {human.failed && <p className="text-[13px] text-red">{t("Couldn't load the human check. Reload the page to try again.")}</p>}
+              <div className="flex flex-wrap gap-2">
+                {!trial ? (
+                  <button type="button" className="btn quiet" disabled={busy || !siteKey.trim() || (!secret.trim() && !s.turnstile.has_secret) || (on && !keysChanged)} onClick={() => setTrial(siteKey.trim())}>
+                    {t("Check the keys")}
+                  </button>
+                ) : (
+                  <button type="button" className="btn" disabled={busy || !human.token} onClick={() => void saveKeys()}>
+                    {busy && <Spinner className="size-3.5" />}
+                    {on ? t("Save the keys") : t("Turn on")}
+                  </button>
+                )}
+                {on && (
+                  <button
+                    type="button"
+                    className="btn quiet"
+                    disabled={busy}
+                    onClick={() =>
+                      ask({
+                        title: t("Turn off the human check?"),
+                        body: t("Sign-in stops asking to verify you are human. Its keys are forgotten."),
+                        action: t("Turn off"),
+                        run: async () => {
+                          await save({ turnstile: { off: true } }, t("Sign-in no longer asks to verify you are human."))
+                        },
+                      })
+                    }
+                  >
+                    {t("Turn off")}
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+      {confirmEl}
+    </Section>
+  )
+}
+
 export function SettingsView() {
   const { user } = useApp()
   return (
@@ -649,6 +819,7 @@ export function SettingsView() {
         <PreferencesSection />
         <PasswordSection />
         {user.is_admin && <MembersSection />}
+        {user.is_admin && <ServerSection />}
       </div>
     </div>
   )

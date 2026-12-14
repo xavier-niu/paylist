@@ -34,7 +34,7 @@ Open Graph tags in `web/ui/index.html`, the image `web/ui/public/og.png`
 (1200×630) and the home-screen icon `web/ui/public/apple-touch-icon.png`
 (180×180). Previews want the image at a full address, so the server serves
 the page itself (`internal/server/page.go`) and swaps `./og.png` for one
-under `PAYLIST_PUBLIC_URL`, or the address the request came to.
+under the public URL set (`PAYLIST_PUBLIC_URL`, or Settings → Server), or the address the request came to.
 
 ## Rules
 

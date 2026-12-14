@@ -74,7 +74,7 @@ func (t *Turnstile) verify(ctx context.Context, token, ip string) (ok bool, err 
 // humanCheck refuses a request without a passed Turnstile check, when the
 // server asks for one; true lets it go on.
 func (s *Server) humanCheck(w http.ResponseWriter, r *http.Request, token string) bool {
-	t := s.opts.Turnstile
+	t := s.settings(r.Context()).turnstile
 	if t == nil {
 		return true
 	}

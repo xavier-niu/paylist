@@ -27,19 +27,23 @@ type Options struct {
 	AllowFake     bool         // enable the offline "fake" model (demos and tests)
 	SecureCookies bool         // mark the session cookie Secure (set when served over HTTPS)
 	// PublicURL is how people reach the app (e.g. https://pay.example.com); shown
-	// as the MCP address. Worked out from each request when empty.
+	// as the MCP address. When empty, the admins' (Settings → Server), or else
+	// worked out from each request.
 	PublicURL string
 	Logger    *slog.Logger
 	// FX finds exchange rates, for an entry paid in another currency; a live
 	// one (fx.New) when nil.
 	FX *fx.Rates
-	// AllowPrivateURLs lets channels and AI models be on loopback or private
-	// addresses (a local ntfy or Ollama); otherwise the server connects only
-	// to public internet addresses for them.
-	AllowPrivateURLs bool
+	// AllowPrivateURLs, given, says whether channels and AI models may be on
+	// loopback or private addresses (a local ntfy or Ollama); nil leaves it to
+	// the admins, who allow only public internet addresses unless they choose.
+	AllowPrivateURLs *bool
 	// Turnstile, when set, asks for Cloudflare Turnstile's "Verify you are
-	// human" on sign-in and first-run setup.
+	// human" on sign-in and first-run setup; nil leaves it to the admins.
 	Turnstile *Turnstile
+	// TurnstileVerifyURL is where Turnstile's tokens are checked, for tests;
+	// Cloudflare's when empty.
+	TurnstileVerifyURL string
 	// TrustedProxies are the reverse proxies whose X-Forwarded-For and
 	// X-Forwarded-Proto are believed; nil: any on loopback or a private address.
 	TrustedProxies []netip.Prefix
@@ -56,6 +60,10 @@ type Server struct {
 
 	seenMu  sync.Mutex
 	seenURL *string // the address the app was last opened at; nil until read from the store
+
+	siteMu sync.Mutex
+	site   *siteSettings // the server's settings in force; nil until read from the store
+	siteAt time.Time     // when they were
 }
 
 func New(opts Options) *Server {
@@ -65,18 +73,17 @@ func New(opts Options) *Server {
 	if opts.FX == nil {
 		opts.FX = fx.New()
 	}
-	return &Server{
-		opts:    opts,
-		limiter: newLoginLimiter(),
-		// No overall timeout: agent replies stream. Contexts bound each request.
-		// For the addresses people type in (channels, AI models): kept off the
-		// server's own network unless AllowPrivateURLs, and not redirected,
-		// which would take a webhook's headers or a model's key elsewhere.
-		http: &http.Client{
-			Transport:     netguard.Transport(opts.AllowPrivateURLs),
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
+	s := &Server{opts: opts, limiter: newLoginLimiter()}
+	// No overall timeout: agent replies stream. Contexts bound each request.
+	// For the addresses people type in (channels, AI models): kept off the
+	// server's own network unless private ones are allowed, and not
+	// redirected, which would take a webhook's headers or a model's key
+	// elsewhere.
+	s.http = &http.Client{
+		Transport:     netguard.Transport(func() bool { return s.settings(context.Background()).allowPrivate }),
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+	return s
 }
 
 func (s *Server) Handler() http.Handler {
@@ -109,6 +116,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/admin/users/{id}/password", s.requireAdmin(s.handleResetPassword))
 	mux.HandleFunc("PUT /api/admin/users/{id}/name", s.requireAdmin(s.handleSetUserName))
 	mux.HandleFunc("DELETE /api/admin/users/{id}", s.requireAdmin(s.handleDeleteUser))
+	mux.HandleFunc("GET /api/admin/settings", s.requireAdmin(s.handleGetServerSettings))
+	mux.HandleFunc("PUT /api/admin/settings", s.requireAdmin(s.handleSaveServerSettings))
 
 	// Ledgers, and who has them
 	mux.HandleFunc("GET /api/ledgers", s.requireUser(s.handleListLedgers))
@@ -212,8 +221,8 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	siteKey := ""
-	if s.opts.Turnstile != nil {
-		siteKey = s.opts.Turnstile.SiteKey
+	if t := s.settings(r.Context()).turnstile; t != nil {
+		siteKey = t.SiteKey
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"allow_fake":  s.opts.AllowFake,
@@ -236,9 +245,9 @@ func (s *Server) needsSetup(r *http.Request) bool {
 const seenURLKey = "public_url"
 
 // noteURL remembers the address the app is opened at, for links in what the
-// server sends unasked (reports), when no PAYLIST_PUBLIC_URL says it.
+// server sends unasked (reports), when no public URL is set.
 func (s *Server) noteURL(r *http.Request) {
-	if s.opts.PublicURL != "" {
+	if s.settings(r.Context()).publicURL != "" {
 		return
 	}
 	u := s.publicURL(r)
@@ -255,11 +264,11 @@ func (s *Server) noteURL(r *http.Request) {
 }
 
 // linkBase is the address to link to from what the server sends unasked:
-// PAYLIST_PUBLIC_URL, or else the one the app was last opened at ("" when
+// the public URL set, or else the one the app was last opened at ("" when
 // it hasn't been).
 func (s *Server) linkBase(ctx context.Context) string {
-	if s.opts.PublicURL != "" {
-		return strings.TrimRight(s.opts.PublicURL, "/")
+	if u := s.settings(ctx).publicURL; u != "" {
+		return u
 	}
 	s.seenMu.Lock()
 	defer s.seenMu.Unlock()
@@ -275,8 +284,8 @@ func (s *Server) linkBase(ctx context.Context) string {
 
 // publicURL is how people reach this server.
 func (s *Server) publicURL(r *http.Request) string {
-	if s.opts.PublicURL != "" {
-		return strings.TrimRight(s.opts.PublicURL, "/")
+	if u := s.settings(r.Context()).publicURL; u != "" {
+		return u
 	}
 	scheme := "http"
 	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {

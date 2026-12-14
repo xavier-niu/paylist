@@ -68,10 +68,10 @@ Everything lives in the data directory: `paylist.db`, and `secret.key`, which en
 | `PAYLIST_SECRET` | generated into `secret.key` | 32-byte key (hex or base64) that encrypts stored API keys |
 | `PAYLIST_ADMIN_EMAIL`, `PAYLIST_ADMIN_PASSWORD` | unset | Create this admin on first start (only while there are no accounts) |
 | `PAYLIST_SECURE_COOKIES=1` | off | Mark the session cookie `Secure`; set it when serving over HTTPS |
-| `PAYLIST_PUBLIC_URL` | from the requests | How people reach the server: the MCP address, the link at the end of a report, and the image of a shared link's card. Without it, the address the app was last opened at |
-| `PAYLIST_TURNSTILE_SITE_KEY`, `PAYLIST_TURNSTILE_SECRET` | unset | Ask Cloudflare Turnstile's "Verify you are human" on sign-in |
+| `PAYLIST_PUBLIC_URL` | Settings → Server, else from the requests | How people reach the server: the MCP address, the link at the end of a report, and the image of a shared link's card. Without it, the address the app was last opened at |
+| `PAYLIST_TURNSTILE_SITE_KEY`, `PAYLIST_TURNSTILE_SECRET` | Settings → Server, else off | Ask Cloudflare Turnstile's "Verify you are human" on sign-in |
 | `PAYLIST_TRUSTED_PROXIES` | loopback and private addresses | The reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed, as addresses or CIDR ranges |
-| `PAYLIST_ALLOW_PRIVATE_URLS=1` | off | Let channels and AI models be on private addresses, such as a local ntfy or Ollama |
+| `PAYLIST_ALLOW_PRIVATE_URLS=1` or `0` | Settings → Server, else off | Let channels and AI models be on private addresses, such as a local ntfy or Ollama |
 | `-static` / `PAYLIST_STATIC_DIR` | embedded | Serve the web app from a directory instead, such as `web/dist` |
 | `PAYLIST_DEV_FAKE=1` | off | Offer the offline demo model. For demos and tests only |
 | `PAYLIST_DEMO_SEED=1` | off | Fill the `PAYLIST_ADMIN_EMAIL` account's empty ledger with demo data |
@@ -83,6 +83,7 @@ paylist user add -email you@example.com [-name "You"] [-admin]
 paylist user list
 paylist user passwd -email you@example.com
 paylist user delete -email you@example.com
+paylist settings turnstile off   # if sign-in gets stuck on "Verify you are human"
 ```
 
 ## Development

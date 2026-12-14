@@ -50,12 +50,13 @@ var reserved = []netip.Prefix{
 }
 
 // Transport is an HTTP transport (proxies from the environment) that, unless
-// allowPrivate, refuses to connect to addresses that aren't public. It checks
+// allowPrivate says so at the time, refuses to connect to addresses that
+// aren't public. It checks
 // the address it actually connects to, after DNS, so a name that resolves to
 // a private address, or a redirect to one, is refused too. Through a proxy
 // (HTTP_PROXY, HTTPS_PROXY), which may itself be on a private address, the
 // destination's name is resolved and checked before the request goes.
-func Transport(allowPrivate bool) *http.Transport {
+func Transport(allowPrivate func() bool) *http.Transport {
 	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 	t := &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
@@ -66,20 +67,17 @@ func Transport(allowPrivate bool) *http.Transport {
 		IdleConnTimeout:       90 * time.Second,
 		MaxIdleConnsPerHost:   16,
 	}
-	if allowPrivate {
-		return t
-	}
 	guarded := &net.Dialer{Timeout: dialer.Timeout, KeepAlive: dialer.KeepAlive, Control: control}
 	proxies := proxyAddrs()
 	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		if proxies[strings.ToLower(addr)] {
+		if allowPrivate() || proxies[strings.ToLower(addr)] {
 			return dialer.DialContext(ctx, network, addr) // the proxy the operator set
 		}
 		return guarded.DialContext(ctx, network, addr)
 	}
 	t.Proxy = func(r *http.Request) (*url.URL, error) {
 		p, err := http.ProxyFromEnvironment(r)
-		if err != nil || p == nil {
+		if err != nil || p == nil || allowPrivate() {
 			return p, err
 		}
 		if err := checkHost(r.Context(), r.URL.Hostname()); err != nil {
