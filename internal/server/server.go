@@ -342,31 +342,96 @@ func sentence(err error) string {
 	return msg
 }
 
-// ndjson streams newline-delimited JSON, flushing after each line.
-type ndjson struct {
-	w       http.ResponseWriter
-	rc      *http.ResponseController
-	started bool
+// keepAliveEvery is how long a held response stays silent before it sends
+// a byte that means nothing, to show it is alive: proxies close a
+// connection silent for long (Cloudflare after 100 seconds, nginx after
+// 60) and answer the browser themselves, while a slow model is thinking.
+var keepAliveEvery = 15 * time.Second
+
+// held is a response that waits on something slow: its headers go at once,
+// then beat whenever it has been silent for keepAliveEvery, until close,
+// which the handler calls before it returns.
+type held struct {
+	mu     sync.Mutex
+	w      http.ResponseWriter
+	rc     *http.ResponseController
+	beat   []byte
+	last   time.Time
+	closed bool
+	stop   chan struct{}
 }
 
-func newNDJSON(w http.ResponseWriter) *ndjson {
-	return &ndjson{w: w, rc: http.NewResponseController(w)}
+func newHeld(w http.ResponseWriter, contentType, beat string) *held {
+	h := &held{w: w, rc: http.NewResponseController(w), beat: []byte(beat), last: time.Now(), stop: make(chan struct{})}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	_ = h.rc.Flush()
+	go h.keepAlive()
+	return h
 }
 
-func (n *ndjson) send(v any) error {
-	if !n.started {
-		n.w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
-		n.w.Header().Set("Cache-Control", "no-store")
-		n.w.Header().Set("X-Accel-Buffering", "no")
-		n.w.WriteHeader(http.StatusOK)
-		n.started = true
+func (h *held) keepAlive() {
+	tick := time.NewTicker(max(keepAliveEvery/3, time.Millisecond))
+	defer tick.Stop()
+	for {
+		select {
+		case <-h.stop:
+			return
+		case <-tick.C:
+			h.mu.Lock()
+			var err error
+			if !h.closed && time.Since(h.last) >= keepAliveEvery {
+				err = h.writeLocked(h.beat)
+			}
+			h.mu.Unlock()
+			if err != nil {
+				return
+			}
+		}
 	}
+}
+
+func (h *held) writeLocked(b []byte) error {
+	if h.closed {
+		return http.ErrHandlerTimeout
+	}
+	h.last = time.Now()
+	if _, err := h.w.Write(b); err != nil {
+		return err
+	}
+	return h.rc.Flush()
+}
+
+func (h *held) write(b []byte) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.writeLocked(b)
+}
+
+// close ends the keep-alive; nothing is written after it.
+func (h *held) close() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.closed {
+		h.closed = true
+		close(h.stop)
+	}
+}
+
+// ndjson streams newline-delimited JSON, flushing after each line; between
+// lines, while silent, a bare newline keeps it alive.
+type ndjson struct{ *held }
+
+func newNDJSON(w http.ResponseWriter) ndjson {
+	return ndjson{newHeld(w, "application/x-ndjson; charset=utf-8", "\n")}
+}
+
+func (n ndjson) send(v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	if _, err := n.w.Write(append(b, '\n')); err != nil {
-		return err
-	}
-	return n.rc.Flush()
+	return n.write(append(b, '\n'))
 }

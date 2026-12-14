@@ -51,6 +51,7 @@ Every response says the app may not be put in another site's frame (`X-Frame-Opt
 - Serve it over HTTPS (Caddy, nginx), with a public URL (**Settings → Server**, or `PAYLIST_PUBLIC_URL=https://pay.example.com`), so links in reports and the MCP address don't come from a request's `Host`.
 - Create the admin up front (`PAYLIST_ADMIN_EMAIL`, `PAYLIST_ADMIN_PASSWORD`, or `paylist user add -admin`): whoever opens a new server first becomes its admin.
 - Keep `PAYLIST_DEV_FAKE` off.
+- Don't let the proxy buffer responses: the agent's replies stream, and Paylist sends `X-Accel-Buffering: no` for nginx. Its idle timeout can stay as it is; streams send something every 15 seconds.
 - Let only the proxy reach Paylist's port (`PAYLIST_ADDR=127.0.0.1:8080`, or with Docker `-p 127.0.0.1:8080:8080`), or set `PAYLIST_TRUSTED_PROXIES`.
 - Review the agent tokens in use (**Settings → Agent access**).
 - Back up `paylist.db` and `secret.key` together.

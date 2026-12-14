@@ -20,7 +20,8 @@ var agentIdleTimeout = 5 * time.Minute
 type agentRun struct {
 	userID    int64
 	chatID    string
-	turnStart int // messages in the conversation before this turn's replies
+	model     string // the model's name, for the log
+	turnStart int    // messages in the conversation before this turn's replies
 	cancel    context.CancelFunc
 
 	mu     sync.Mutex
@@ -79,8 +80,8 @@ func (r *agentRun) wasIdle() bool {
 }
 
 // follow sends the turn's events from the first, then each as it comes,
-// until the turn ends or the watcher goes.
-func (r *agentRun) follow(ctx context.Context, send func(any) error) {
+// until the turn ends (true) or the watcher goes (false).
+func (r *agentRun) follow(ctx context.Context, send func(any) error) bool {
 	i := 0
 	for {
 		r.mu.Lock()
@@ -88,17 +89,17 @@ func (r *agentRun) follow(ctx context.Context, send func(any) error) {
 		r.mu.Unlock()
 		for _, e := range evs {
 			if send(e) != nil {
-				return
+				return false
 			}
 		}
 		i += len(evs)
 		if done {
-			return
+			return true
 		}
 		select {
 		case <-wake:
 		case <-ctx.Done():
-			return
+			return false
 		}
 	}
 }

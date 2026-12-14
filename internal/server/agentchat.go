@@ -170,12 +170,24 @@ func (s *Server) handleSharedChat(w http.ResponseWriter, r *http.Request) {
 // start, as NDJSON (the events of POST /api/agent/chat); with none, it is
 // just {"type":"done"}.
 func (s *Server) handleChatStream(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r.Context())
 	nd := newNDJSON(w)
-	if run := s.runs.get(currentUser(r.Context()).ID, r.PathValue("id")); run != nil {
-		run.follow(r.Context(), nd.send)
+	defer nd.close()
+	if run := s.runs.get(u.ID, r.PathValue("id")); run != nil {
+		start := time.Now()
+		if !run.follow(r.Context(), nd.send) {
+			s.hungUp(u, run.chatID, run.model, start)
+		}
 		return
 	}
 	_ = nd.send(map[string]any{"type": "done"})
+}
+
+// hungUp logs a turn's stream the browser left before the turn ended (it
+// goes on): a proxy closing it, the network, or the page going.
+func (s *Server) hungUp(u *store.User, chat, model string, start time.Time) {
+	s.opts.Logger.Warn("agent stream abandoned: the browser hung up; the turn goes on",
+		"user", u.ID, "chat", chat, "model", model, "after", time.Since(start).Round(time.Second))
 }
 
 // handleStopChat stops the turn underway in a conversation.
@@ -316,7 +328,7 @@ func (s *Server) handleAgentChat(w http.ResponseWriter, r *http.Request) {
 			req.Model = m.ID
 		}
 	}
-	client, _, err := s.providerClientFor(r.Context(), u.ID, req.Model)
+	client, cfg, err := s.providerClientFor(r.Context(), u.ID, req.Model)
 	if err != nil {
 		writeProviderError(w, err)
 		return
@@ -337,7 +349,7 @@ func (s *Server) handleAgentChat(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), maxAgentTurnTime)
 	// Its turns on one provider, through OpenRouter: the cache there holds the ones before.
 	ctx = provider.WithSession(ctx, fmt.Sprintf("paylist-%d-%s", u.ID, id))
-	run := &agentRun{userID: u.ID, chatID: id, turnStart: len(history), cancel: cancel}
+	run := &agentRun{userID: u.ID, chatID: id, model: cfg.Model, turnStart: len(history), cancel: cancel}
 	if !s.runs.start(run) {
 		cancel()
 		writeError(w, http.StatusConflict, "The agent is still answering in this conversation.")
@@ -396,7 +408,12 @@ func (s *Server) handleAgentChat(w http.ResponseWriter, r *http.Request) {
 		run.add(map[string]any{"type": "done"})
 	}()
 
-	run.follow(r.Context(), newNDJSON(w).send)
+	start := time.Now()
+	nd := newNDJSON(w)
+	defer nd.close()
+	if !run.follow(r.Context(), nd.send) {
+		s.hungUp(u, id, cfg.Model, start)
+	}
 }
 
 // agentSession connects an MCP client to a server whose tools work on u's table.

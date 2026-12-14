@@ -33,7 +33,10 @@ type env struct {
 	st  *store.Store
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T) *env { return newEnvWith(t, nil) }
+
+// newEnvWith is newEnv with its options changed first.
+func newEnvWith(t *testing.T, change func(*Options)) *env {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"), bytes.Repeat([]byte{1}, 32))
 	if err != nil {
@@ -52,7 +55,11 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(rates.Close)
 	fxr := fx.New()
 	fxr.FrankfurterURL, fxr.OpenURL = rates.URL+"/f", rates.URL+"/o"
-	srv := httptest.NewServer(New(Options{Store: st, Static: static, AllowFake: true, FX: fxr, AllowPrivateURLs: allowPrivate}).Handler())
+	opts := Options{Store: st, Static: static, AllowFake: true, FX: fxr, AllowPrivateURLs: allowPrivate}
+	if change != nil {
+		change(&opts)
+	}
+	srv := httptest.NewServer(New(opts).Handler())
 	t.Cleanup(srv.Close)
 	return &env{srv, st}
 }

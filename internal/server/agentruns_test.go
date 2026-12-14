@@ -1,9 +1,11 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -174,4 +176,73 @@ func TestAgentChatIdle(t *testing.T) {
 	if n < 2 || evs[n-2]["type"] != "error" || !strings.Contains(evs[n-2]["error"].(string), "no progress") {
 		t.Fatalf("idle turn: %v", evs)
 	}
+}
+
+// lockedBuffer collects the log, written to from the server's goroutines.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// While the model is silent, the stream says it is alive with a bare
+// newline, so a proxy doesn't close it; a browser that hangs up is logged.
+func TestAgentStreamKeepAlive(t *testing.T) {
+	old := keepAliveEvery
+	keepAliveEvery = 30 * time.Millisecond
+	defer func() { keepAliveEvery = old }()
+	var logs lockedBuffer
+	e := newEnvWith(t, func(o *Options) { o.Logger = slog.New(slog.NewTextHandler(&logs, nil)) })
+	c := e.signIn(t, "alive@example.com")
+
+	ctx, leave := context.WithCancel(context.Background())
+	defer leave()
+	buf, _ := json.Marshal(map[string]any{"message": "wait 5"}) // a word a second
+	req, _ := http.NewRequestWithContext(ctx, "POST", e.srv.URL+"/api/agent/chat", bytes.NewReader(buf))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/x-ndjson") {
+		t.Fatalf("%d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	br := bufio.NewReader(resp.Body)
+	first, err := br.ReadString('\n')
+	var ev map[string]any
+	if err != nil || json.Unmarshal([]byte(first), &ev) != nil || ev["type"] != "chat" {
+		t.Fatalf("first event: %q %v", first, err)
+	}
+	blank := 0
+	for blank < 3 { // before the model's first word, a second in
+		line, err := br.ReadString('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		if line == "\n" {
+			blank++
+		} else {
+			t.Fatalf("before any keep-alive: %q", line)
+		}
+	}
+	leave()
+	resp.Body.Close()
+	for i := 0; !strings.Contains(logs.String(), "the browser hung up"); i++ {
+		if i > 100 {
+			t.Fatalf("no line for the hang-up in the log:\n%s", logs.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	status(t, e.do(t, c, "POST", "/api/chats/"+ev["id"].(string)+"/stop", map[string]any{}))
 }

@@ -589,8 +589,12 @@ export const api = {
   /** Your reports of a ledger. */
   reports: (ledger: number) => request<Reports>("GET", "/api/reports", undefined, undefined, ledger),
   saveReports: (ledger: number, r: Reports) => request<Reports>("PUT", "/api/reports", r, undefined, ledger),
-  sendReport: (ledger: number, period: ReportKind, timezone: string, language: string) =>
-    request<{ report: Report; channels: Channel[] }>("POST", "/api/reports/send", { period, timezone, language }, undefined, ledger),
+  /** Held open while the AI suggestion is written (minutes, with a slow model): a failure comes in the answer, as {error, status}. */
+  sendReport: async (ledger: number, period: ReportKind, timezone: string, language: string) => {
+    const res = await request<{ report: Report; channels: Channel[] } | { error: string; status: number }>("POST", "/api/reports/send", { period, timezone, language }, undefined, ledger)
+    if ("error" in res) throw new ApiError(t(res.error), res.status)
+    return res
+  },
   tokens: () => request<AgentToken[]>("GET", "/api/me/tokens"),
   createToken: (name: string) => request<{ token: string; info: AgentToken; endpoint: string }>("POST", "/api/me/tokens", { name }),
   deleteToken: (id: number) => request<{ ok: boolean }>("DELETE", `/api/me/tokens/${id}`),

@@ -222,12 +222,30 @@ func (s *Server) handleSendReport(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	sent, err := s.sendReportNow(r.Context(), currentUser(r.Context()), currentLedger(r.Context()), req.Period, req.Timezone, req.Language)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, sentence(err))
+	// The AI suggestion can take minutes: the answer is held open, a space
+	// at a time (JSON allows them before a value), and a failure is
+	// {"error", "status"} in it. Sent once asked, the report goes out even
+	// if the browser leaves.
+	u, start := currentUser(r.Context()), time.Now()
+	if rs, err := s.opts.Store.GetReports(r.Context(), currentLedger(r.Context()).ID, u.ID); err != nil {
+		s.internalError(w, err)
+		return
+	} else if len(rs.Channels) == 0 {
+		writeError(w, http.StatusBadGateway, "Choose a channel to send it to first.")
 		return
 	}
-	writeJSON(w, http.StatusOK, sent)
+	h := newHeld(w, "application/json; charset=utf-8", " ")
+	defer h.close()
+	sent, err := s.sendReportNow(context.WithoutCancel(r.Context()), u, currentLedger(r.Context()), req.Period, req.Timezone, req.Language)
+	var out any = sent
+	if err != nil {
+		out = map[string]any{"error": sentence(err), "status": http.StatusBadGateway}
+	}
+	b, _ := json.Marshal(out)
+	if h.write(b) != nil || r.Context().Err() != nil {
+		s.opts.Logger.Warn("report send: the browser hung up before it was told how it went",
+			"user", u.ID, "after", time.Since(start).Round(time.Second), "err", err)
+	}
 }
 
 // reportSent is how sending a report went.

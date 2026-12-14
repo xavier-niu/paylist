@@ -57,4 +57,12 @@ Each conversation stays with one provider: its requests carry the conversation a
 
 The model runs on the server, with the key stored there. Each turn opens an MCP client session to an in-memory MCP server for the signed-in user, lists its tools, and loops (model → tool calls → results) until the model answers, streaming text and tool activity to the browser as newline-delimited JSON. With Claude it runs at medium effort with prompt caching, and keeps earlier assistant turns as written.
 
+A slow model can think for a minute or two before it sends a word, and a proxy in front of the server closes a connection that says nothing for long (Cloudflare after 100 seconds, nginx after 60 by default). So while the turn is silent, the stream sends an empty line every 15 seconds, which the page skips. Should the stream break anyway, the turn goes on on the server: the page reloads the conversation and follows the turn again, and the server's log says when it happened:
+
+```
+WARN agent stream abandoned: the browser hung up; the turn goes on user=3 chat=… model=deepseek/deepseek-chat after=1m40s
+```
+
+An `after` near 60s or 100s points at the proxy's timeout; any other is the network, or the page closing.
+
 The demo's offline **Demo model** (`PAYLIST_DEV_FAKE=1`) needs no key and understands `add <name> <amount> [type] [card]`.

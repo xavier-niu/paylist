@@ -332,20 +332,43 @@ export function AgentView({ chatId }: { chatId: string }) {
     }
   }
 
+  // The stream broke (the network, or a proxy) while the turn may run on: show the conversation as saved, and follow the turn again from its start. A few tries, then the error shows.
+  const rejoin = async (id: string, tries: number) => {
+    if (tries >= 3 || currentRef.current !== id) return false
+    try {
+      const c = await api.chat(id)
+      if (currentRef.current !== id) return true
+      if (c.running) {
+        setItems(toItems(c.messages.slice(0, c.turn_start)))
+        void follow(id, tries + 1)
+      } else {
+        setItems(toItems(c.messages))
+        setRunning(false)
+        runs.ended(id)
+        loadChats()
+      }
+      return true
+    } catch {
+      return false
+    }
+  }
+
   // Follows the turn underway in a conversation opened mid-turn; when it ends, the saved conversation replaces what was pieced together.
-  const follow = async (id: string) => {
+  const follow = async (id: string, tries = 0) => {
     const ctrl = new AbortController()
     abortRef.current = ctrl
     setRunning(true)
     runs.started(id, chats.find((c) => c.id === id)?.title ?? "")
+    let rejoined = false
     try {
       await api.chatStream(id, apply, ctrl.signal)
     } catch (e) {
+      if (!ctrl.signal.aborted && !(e instanceof ApiError) && (rejoined = await rejoin(id, tries))) return
       if (!ctrl.signal.aborted) setItems((l) => [...l, { kind: "error", text: (e as Error).message }])
     } finally {
       if (abortRef.current === ctrl) abortRef.current = null
-      // Aborted: the page went, or another conversation was opened; the turn runs on.
-      if (!ctrl.signal.aborted) {
+      // Aborted: the page went, or another conversation was opened; the turn runs on. Rejoined: the new follow goes on.
+      if (!ctrl.signal.aborted && !rejoined) {
         setRunning(false)
         runs.ended(id)
         loadChats()
@@ -453,18 +476,20 @@ export function AgentView({ chatId }: { chatId: string }) {
     setRunning(true)
     const ctrl = new AbortController()
     abortRef.current = ctrl
+    let rejoined = false
     try {
       await api.agentTurn({ chat_id: currentRef.current || undefined, model: current?.id, message: text, attachments: attachments.length ? attachments : undefined }, apply, ctrl.signal)
     } catch (e) {
-      // Aborted: the page left, and the turn runs on without it.
+      // Aborted: the page left, and the turn runs on without it. Broken mid-turn: follow it again.
+      if (!ctrl.signal.aborted && !(e instanceof ApiError) && currentRef.current && (rejoined = await rejoin(currentRef.current, 0))) return
       if (!ctrl.signal.aborted) {
         const msg = (e as Error).message
         setItems((l) => [...l, { kind: "error", text: e instanceof ApiError && e.status === 401 && !current ? t("Choose a model in Settings first.") : msg }])
       }
     } finally {
       if (abortRef.current === ctrl) abortRef.current = null
-      // Aborted: the page went, or another conversation was opened; the turn runs on.
-      if (!ctrl.signal.aborted) {
+      // Aborted: the page went, or another conversation was opened; the turn runs on. Rejoined: followed again.
+      if (!ctrl.signal.aborted && !rejoined) {
         setRunning(false)
         // What it may have changed is reloaded where the app hears the turn ended.
         if (currentRef.current) runs.ended(currentRef.current)
