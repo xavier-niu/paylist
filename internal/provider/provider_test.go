@@ -28,7 +28,7 @@ func TestAnthropicReplayKeepsReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := newAnthropic(Config{Kind: "anthropic", APIKey: "k"})
+	c := newAnthropic(Config{Kind: "anthropic", APIKey: "k"}, nil)
 	history, err := c.history([]Message{
 		{Role: "user", Text: "add coffee 12.5"},
 		{Role: "assistant", Provider: "anthropic", Raw: raw, Text: "Adding it.", ToolCalls: []ToolCall{{ID: "toolu_1", Name: "add_entries"}}},
@@ -58,7 +58,7 @@ func TestAnthropicReplayKeepsReply(t *testing.T) {
 
 // A reply from another provider is rebuilt from its text and tool calls.
 func TestAnthropicReplayOtherProvider(t *testing.T) {
-	c := newAnthropic(Config{Kind: "anthropic", APIKey: "k"})
+	c := newAnthropic(Config{Kind: "anthropic", APIKey: "k"}, nil)
 	history, err := c.history([]Message{
 		{Role: "user", Text: "hi"},
 		{Role: "assistant", Provider: "openai", Text: "Looking.", ToolCalls: []ToolCall{{ID: "call_1", Name: "get_stats", Input: json.RawMessage(`{}`)}}},
@@ -97,7 +97,7 @@ func TestAttachments(t *testing.T) {
 	}}
 
 	// Claude: an image, two documents (the CSV as text), then the question.
-	history, err := newAnthropic(Config{Kind: "anthropic", APIKey: "k"}).history([]Message{msg})
+	history, err := newAnthropic(Config{Kind: "anthropic", APIKey: "k"}, nil).history([]Message{msg})
 	if err != nil {
 		t.Fatal(err)
 	}

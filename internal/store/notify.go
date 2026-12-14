@@ -50,6 +50,7 @@ func TakesHeaders(kind string) bool { return kind == "webhook" || kind == "ntfy"
 var (
 	ErrTooManyChannels = fmt.Errorf("you can have up to %d channels", maxChannels)
 	errChannelURL      = errors.New("the address must start with http:// or https://")
+	errHeadersAgain    = errors.New("a new address needs its headers' values again")
 	errChannelKind     = fmt.Errorf("the kind of channel must be one of %s", strings.Join(ChannelKinds, ", "))
 	errChannelName     = fmt.Errorf("a channel's name is up to %d characters", maxChannelName)
 	errReportTime      = errors.New("the time must be written HH:MM, such as 09:00")
@@ -149,6 +150,12 @@ func cleanChannel(was *Channel, in ChannelInput) (Channel, error) {
 	if in.URL != nil {
 		c.URL = strings.TrimSpace(*in.URL)
 	}
+	// The headers kept (a webhook's secret) go only where they were given for:
+	// at a new address, they are given again.
+	moved := was != nil && c.URL != was.URL
+	if moved && len(was.Headers) > 0 && TakesHeaders(c.Kind) && in.Headers == nil {
+		return c, errHeadersAgain
+	}
 	u, err := url.Parse(c.URL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(c.URL) > maxChannelURL {
 		return c, errChannelURL
@@ -165,7 +172,9 @@ func cleanChannel(was *Channel, in ChannelInput) (Channel, error) {
 	if in.Headers != nil {
 		old := map[string]string{}
 		for _, h := range c.Headers {
-			old[strings.ToLower(h.Name)] = h.Value
+			if !moved {
+				old[strings.ToLower(h.Name)] = h.Value
+			}
 		}
 		c.Headers = nil
 		seen := map[string]bool{}
@@ -184,6 +193,9 @@ func cleanChannel(was *Channel, in ChannelInput) (Channel, error) {
 			seen[key] = true
 			if h.Value == "" {
 				h.Value = old[key]
+			}
+			if h.Value == "" && moved {
+				return c, errHeadersAgain
 			}
 			if h.Value == "" {
 				return c, fmt.Errorf("the header %s needs a value", h.Name)

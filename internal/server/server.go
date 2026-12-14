@@ -9,11 +9,13 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/xavier-niu/paylist/internal/fx"
+	"github.com/xavier-niu/paylist/internal/netguard"
 	"github.com/xavier-niu/paylist/internal/store"
 )
 
@@ -31,6 +33,16 @@ type Options struct {
 	// FX finds exchange rates, for an entry paid in another currency; a live
 	// one (fx.New) when nil.
 	FX *fx.Rates
+	// AllowPrivateURLs lets channels and AI models be on loopback or private
+	// addresses (a local ntfy or Ollama); otherwise the server connects only
+	// to public internet addresses for them.
+	AllowPrivateURLs bool
+	// Turnstile, when set, asks for Cloudflare Turnstile's "Verify you are
+	// human" on sign-in and first-run setup.
+	Turnstile *Turnstile
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For and
+	// X-Forwarded-Proto are believed; nil: any on loopback or a private address.
+	TrustedProxies []netip.Prefix
 }
 
 type Server struct {
@@ -57,12 +69,13 @@ func New(opts Options) *Server {
 		opts:    opts,
 		limiter: newLoginLimiter(),
 		// No overall timeout: agent replies stream. Contexts bound each request.
-		http: &http.Client{Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			ResponseHeaderTimeout: 5 * time.Minute,
-			IdleConnTimeout:       90 * time.Second,
-			MaxIdleConnsPerHost:   16,
-		}},
+		// For the addresses people type in (channels, AI models): kept off the
+		// server's own network unless AllowPrivateURLs, and not redirected,
+		// which would take a webhook's headers or a model's key elsewhere.
+		http: &http.Client{
+			Transport:     netguard.Transport(opts.AllowPrivateURLs),
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	}
 }
 
@@ -167,7 +180,24 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /{$}", s.handleIndex)
 		mux.Handle("GET /", http.FileServerFS(s.opts.Static))
 	}
-	return s.logRequests(csrfGuard(mux))
+	return s.logRequests(securityHeaders(csrfGuard(mux)))
+}
+
+// securityHeaders keeps other sites from framing the app (clickjacking) and
+// browsers from guessing what a response is.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Content-Security-Policy", "frame-ancestors 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "same-origin")
+		// What the API answers is someone's own (spending, tokens): no cache keeps it.
+		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" {
+			h.Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) logRequests(next http.Handler) http.Handler {
@@ -181,10 +211,16 @@ func (s *Server) logRequests(next http.Handler) http.Handler {
 }
 
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	siteKey := ""
+	if s.opts.Turnstile != nil {
+		siteKey = s.opts.Turnstile.SiteKey
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"allow_fake":  s.opts.AllowFake,
 		"needs_setup": s.needsSetup(r),
 		"colors":      store.Colors,
+		// Cloudflare Turnstile's site key: the sign-in page asks "Verify you are human" with it ("": it doesn't).
+		"turnstile_site_key": siteKey,
 	})
 }
 

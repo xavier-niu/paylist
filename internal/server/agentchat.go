@@ -150,6 +150,11 @@ func (s *Server) handleSharedChat(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
+	// Shared by someone who has left the ledger since: not the ledger's any more.
+	if _, err := s.opts.Store.GetLedger(r.Context(), ownerID, c.ShareLedger); err != nil {
+		writeError(w, http.StatusNotFound, "This conversation isn't shared, or no longer is.")
+		return
+	}
 	mine := ownerID == u.ID
 	summary := store.ChatSummary{Title: c.Title, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt}
 	if mine {
@@ -393,10 +398,11 @@ var readTools = map[string]bool{
 }
 
 // mcpSession is an in-memory MCP session for the user, on ledger l unless a
-// call names another; with readOnly, it has only the tools that read.
+// call names another; with readOnly (a report's), it has only the tools that
+// read, on ledger l alone: what a report's suggestion looks into is that ledger.
 func (s *Server) mcpSession(ctx context.Context, u *store.User, l *store.Ledger, readOnly bool) (*mcp.ClientSession, func(), error) {
 	def := strconv.FormatInt(l.ID, 10)
-	srv := s.newMCPServer(func(*mcp.CallToolRequest) (*store.User, string, error) { return u, def, nil }, "agent")
+	srv := s.newMCPServer(func(*mcp.CallToolRequest) (*store.User, string, error) { return u, def, nil }, "agent", readOnly)
 	if readOnly {
 		names := s.mcpToolNames()
 		if len(names) == 0 {
@@ -404,7 +410,7 @@ func (s *Server) mcpSession(ctx context.Context, u *store.User, l *store.Ledger,
 		}
 		var others []string
 		for _, name := range names {
-			if !readTools[name] {
+			if !readTools[name] || name == "list_ledgers" {
 				others = append(others, name)
 			}
 		}
@@ -432,7 +438,7 @@ func (s *Server) mcpToolNames() []string {
 
 func (s *Server) listMCPTools() []string {
 	ctx := context.Background()
-	srv := s.newMCPServer(func(*mcp.CallToolRequest) (*store.User, string, error) { return nil, "", errors.New("no one") }, "")
+	srv := s.newMCPServer(func(*mcp.CallToolRequest) (*store.User, string, error) { return nil, "", errors.New("no one") }, "", false)
 	clientT, serverT := mcp.NewInMemoryTransports()
 	ss, err := srv.Connect(ctx, serverT, nil)
 	if err != nil {

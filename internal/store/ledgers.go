@@ -260,14 +260,24 @@ func (s *Store) SetLedgerMemberRole(ctx context.Context, ledgerID, userID int64,
 	return nil
 }
 
-// RemoveLedgerMember takes the ledger from a member (or a member leaves it); the owner can't be removed.
+// RemoveLedgerMember takes the ledger from a member (or a member leaves it);
+// the owner can't be removed. Their conversations shared with it are shared
+// no more: their later messages aren't for the ledger's people.
 func (s *Store) RemoveLedgerMember(ctx context.Context, ledgerID, userID int64) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM ledger_members WHERE ledger_id = ? AND user_id = ? AND role != 'owner'`, ledgerID, userID)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `DELETE FROM ledger_members WHERE ledger_id = ? AND user_id = ? AND role != 'owner'`, ledgerID, userID)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrOwnerRole
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx, `UPDATE agent_chats SET share_id = NULL, share_ledger = NULL WHERE user_id = ? AND share_ledger = ?`, userID, ledgerID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

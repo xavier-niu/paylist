@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+
+	"github.com/xavier-niu/paylist/internal/netguard"
 )
 
 const defaultOpenAIBase = "https://api.openai.com/v1"
@@ -165,6 +167,9 @@ func (c *openAIClient) Step(ctx context.Context, system string, msgs []Message, 
 	if err != nil {
 		if ctx.Err() != nil {
 			return Message{}, "", ctx.Err()
+		}
+		if errors.Is(err, netguard.ErrBlocked) {
+			return Message{}, "", errorf(http.StatusBadRequest, "%s.", netguard.ErrBlocked)
 		}
 		return Message{}, "", errorf(http.StatusBadGateway, "Could not reach the provider at %s.", c.url())
 	}

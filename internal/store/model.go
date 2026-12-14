@@ -80,6 +80,9 @@ func (s *Store) ActiveProvider(ctx context.Context, userID int64) (string, Provi
 	return active, confs[active], keys[active], nil
 }
 
+// ErrKeyAgain refuses to send a stored key to a new address.
+var ErrKeyAgain = errors.New("a new base URL needs the API key again")
+
 // SaveProvider stores a preset's configuration and makes it the active one.
 // key == nil keeps the stored key; a pointer to "" removes it.
 func (s *Store) SaveProvider(ctx context.Context, userID int64, preset string, conf ProviderConf, key *string) (ModelSettings, error) {
@@ -90,6 +93,12 @@ func (s *Store) SaveProvider(ctx context.Context, userID int64, preset string, c
 	_, confs, keys, err := s.loadModel(ctx, userID)
 	if err != nil {
 		return ModelSettings{}, err
+	}
+	// A key goes only where it was given for: to a new address (or kind of
+	// provider), it is given again.
+	if was, ok := confs[preset]; ok && key == nil && keys[preset] != "" &&
+		(strings.TrimRight(strings.TrimSpace(was.BaseURL), "/") != strings.TrimRight(strings.TrimSpace(conf.BaseURL), "/") || was.Kind != conf.Kind) {
+		return ModelSettings{}, ErrKeyAgain
 	}
 	confs[preset] = conf
 	if key != nil {

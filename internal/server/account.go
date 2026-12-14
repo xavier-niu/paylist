@@ -97,14 +97,34 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	if _, err := s.opts.Store.Authenticate(r.Context(), u.Email, req.Current); err != nil {
+	// Throttled like sign-in, so a stolen session can't be used to guess the password.
+	key := "change:" + strconv.FormatInt(u.ID, 10)
+	if !s.limiter.begin(key) {
+		writeError(w, http.StatusTooManyRequests, "Too many failed attempts. Wait 15 minutes and try again.")
+		return
+	}
+	_, err := s.opts.Store.Authenticate(r.Context(), u.Email, req.Current)
+	if err != nil && !errors.Is(err, store.ErrInvalidCredentials) {
+		s.limiter.release(key)
+		s.internalError(w, err)
+		return
+	}
+	s.limiter.finish(err != nil, key)
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "Your current password is incorrect.")
 		return
 	}
-	if err := s.opts.Store.SetPassword(r.Context(), u.ID, req.New, currentToken(r.Context())); err != nil {
+	// Every session ends, this one too: it goes on under a new token.
+	if err := s.opts.Store.SetPassword(r.Context(), u.ID, req.New, "", false); err != nil {
 		writeError(w, http.StatusBadRequest, sentence(err))
 		return
 	}
+	token, err := s.opts.Store.CreateSession(r.Context(), u.ID, sessionTTL)
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	s.setSessionCookie(w, r, token)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -188,6 +208,10 @@ func (s *Server) handleSaveModel(w http.ResponseWriter, r *http.Request) {
 		conf.Routing = routing
 	}
 	ms, err := s.opts.Store.SaveProvider(r.Context(), u.ID, req.Preset, conf, req.APIKey)
+	if errors.Is(err, store.ErrKeyAgain) {
+		writeError(w, http.StatusBadRequest, "Enter the API key again for the new base URL.")
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, sentence(err))
 		return
@@ -276,7 +300,8 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 	if id == currentUser(r.Context()).ID {
 		keep = currentToken(r.Context())
 	}
-	if err := s.opts.Store.SetPassword(r.Context(), id, req.Password, keep); err != nil {
+	// A reset may follow the account being taken: its agent tokens go too.
+	if err := s.opts.Store.SetPassword(r.Context(), id, req.Password, keep, true); err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, store.ErrNotFound) {
 			status = http.StatusNotFound

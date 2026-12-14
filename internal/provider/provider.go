@@ -160,7 +160,7 @@ func New(cfg Config, allowFake bool, httpClient *http.Client) (Client, error) {
 		if cfg.APIKey == "" {
 			return nil, errorf(http.StatusUnauthorized, "Add your Anthropic API key in Settings first.")
 		}
-		return newAnthropic(cfg), nil
+		return newAnthropic(cfg, httpClient), nil
 	case "openai":
 		if cfg.Model == "" {
 			return nil, errorf(http.StatusBadRequest, "Set a model name in Settings first.")

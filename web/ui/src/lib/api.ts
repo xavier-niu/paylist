@@ -90,6 +90,8 @@ export interface Config {
   allow_fake: boolean
   needs_setup: boolean
   colors: string[]
+  /** Cloudflare Turnstile's site key: sign-in asks "Verify you are human" with it ("" when it doesn't). */
+  turnstile_site_key: string
 }
 
 export interface Entry {
@@ -533,8 +535,9 @@ const q = (params: Record<string, string | number | undefined>) => {
 export const api = {
   config: () => request<Config>("GET", "/api/config"),
   me: () => request<{ user: User; model: ModelSettings }>("GET", "/api/me"),
-  login: (email: string, password: string) => request<{ user: User }>("POST", "/api/auth/login", { email, password }),
-  setup: (email: string, name: string, password: string) => request<{ user: User }>("POST", "/api/auth/setup", { email, name, password }),
+  login: (email: string, password: string, turnstile = "") => request<{ user: User }>("POST", "/api/auth/login", { email, password, turnstile }),
+  setup: (email: string, name: string, password: string, turnstile = "") =>
+    request<{ user: User }>("POST", "/api/auth/setup", { email, name, password, turnstile }),
   logout: () => request<{ ok: boolean }>("POST", "/api/auth/logout", {}),
   savePrefs: (p: Partial<Prefs>) => request<Prefs>("PUT", "/api/me/prefs", p),
   /** Your name, as others see you (unique; empty shows your email). */

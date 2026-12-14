@@ -51,7 +51,7 @@ docker run -d --name paylist --restart unless-stopped \
 
 Open <http://localhost:8080> and create the admin account; whoever opens a new server first becomes its admin, so do it right away, or create it up front with `-e PAYLIST_ADMIN_EMAIL=you@example.com -e PAYLIST_ADMIN_PASSWORD='a long password'`.
 
-Behind an HTTPS proxy (Caddy, nginx), also set `-e PAYLIST_SECURE_COOKIES=1 -e PAYLIST_PUBLIC_URL=https://pay.example.com`.
+Behind an HTTPS proxy (Caddy, nginx), also set `-e PAYLIST_SECURE_COOKIES=1 -e PAYLIST_PUBLIC_URL=https://pay.example.com`. On the internet, see [Running on a public server](docs/security.md).
 
 Images are built for amd64 and arm64 from every push to `main` (`latest`) and every `v*` tag. To build your own: `docker build -t paylist .`
 
@@ -69,6 +69,9 @@ Everything lives in the data directory: `paylist.db`, and `secret.key`, which en
 | `PAYLIST_ADMIN_EMAIL`, `PAYLIST_ADMIN_PASSWORD` | unset | Create this admin on first start (only while there are no accounts) |
 | `PAYLIST_SECURE_COOKIES=1` | off | Mark the session cookie `Secure`; set it when serving over HTTPS |
 | `PAYLIST_PUBLIC_URL` | from the requests | How people reach the server: the MCP address, the link at the end of a report, and the image of a shared link's card. Without it, the address the app was last opened at |
+| `PAYLIST_TURNSTILE_SITE_KEY`, `PAYLIST_TURNSTILE_SECRET` | unset | Ask Cloudflare Turnstile's "Verify you are human" on sign-in |
+| `PAYLIST_TRUSTED_PROXIES` | loopback and private addresses | The reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` are believed, as addresses or CIDR ranges |
+| `PAYLIST_ALLOW_PRIVATE_URLS=1` | off | Let channels and AI models be on private addresses, such as a local ntfy or Ollama |
 | `-static` / `PAYLIST_STATIC_DIR` | embedded | Serve the web app from a directory instead, such as `web/dist` |
 | `PAYLIST_DEV_FAKE=1` | off | Offer the offline demo model. For demos and tests only |
 | `PAYLIST_DEMO_SEED=1` | off | Fill the `PAYLIST_ADMIN_EMAIL` account's empty ledger with demo data |

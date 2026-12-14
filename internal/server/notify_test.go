@@ -81,7 +81,7 @@ func str(s string) *string { return &s }
 
 func TestReports(t *testing.T) {
 	e := newEnv(t)
-	s := New(Options{Store: e.st})
+	s := New(Options{Store: e.st, AllowPrivateURLs: true})
 	u, err := e.st.CreateUser(t.Context(), "r@example.com", "", testPassword, false)
 	if err != nil {
 		t.Fatal(err)
@@ -186,7 +186,7 @@ func TestReports(t *testing.T) {
 // there's no suggestion. With AI off, the note goes alone.
 func TestReportByModel(t *testing.T) {
 	e := newEnv(t)
-	s := New(Options{Store: e.st, PublicURL: "https://pay.example.com/"})
+	s := New(Options{Store: e.st, AllowPrivateURLs: true, PublicURL: "https://pay.example.com/"})
 	u, _ := e.st.CreateUser(t.Context(), "m@example.com", "", testPassword, false)
 	ls, _ := e.st.ListLedgers(t.Context(), u.ID)
 	addSpending(t, e.st, ls[0].ID)
@@ -286,7 +286,7 @@ func TestReportByModel(t *testing.T) {
 // the types that grew or shrank, for the AI's suggestion.
 func TestYearView(t *testing.T) {
 	e := newEnv(t)
-	s := New(Options{Store: e.st})
+	s := New(Options{Store: e.st, AllowPrivateURLs: true})
 	u, _ := e.st.CreateUser(t.Context(), "y@example.com", "", testPassword, false)
 	ls, _ := e.st.ListLedgers(t.Context(), u.ID)
 	addSpending(t, e.st, ls[0].ID)
@@ -321,7 +321,7 @@ func TestYearView(t *testing.T) {
 // address it was last opened at, or PAYLIST_PUBLIC_URL when that's set.
 func TestLinkBase(t *testing.T) {
 	e := newEnv(t)
-	if b := New(Options{Store: e.st}).linkBase(t.Context()); b != "" {
+	if b := New(Options{Store: e.st, AllowPrivateURLs: true}).linkBase(t.Context()); b != "" {
 		t.Errorf("before the app was opened: %q", b)
 	}
 	c := e.signIn(t, "link@example.com")
@@ -329,10 +329,10 @@ func TestLinkBase(t *testing.T) {
 	if v, _ := e.st.Setting(t.Context(), seenURLKey); v != e.srv.URL {
 		t.Errorf("remembered %q, want %q", v, e.srv.URL)
 	}
-	if b := New(Options{Store: e.st}).linkBase(t.Context()); b != e.srv.URL {
+	if b := New(Options{Store: e.st, AllowPrivateURLs: true}).linkBase(t.Context()); b != e.srv.URL {
 		t.Errorf("after a restart: %q", b)
 	}
-	if b := New(Options{Store: e.st, PublicURL: "https://pay.example.com/"}).linkBase(t.Context()); b != "https://pay.example.com" {
+	if b := New(Options{Store: e.st, AllowPrivateURLs: true, PublicURL: "https://pay.example.com/"}).linkBase(t.Context()); b != "https://pay.example.com" {
 		t.Errorf("with PAYLIST_PUBLIC_URL: %q", b)
 	}
 }
@@ -525,7 +525,7 @@ func TestReportsAPI(t *testing.T) {
 // stops them.
 func TestSendDueReports(t *testing.T) {
 	e := newEnv(t)
-	s := New(Options{Store: e.st})
+	s := New(Options{Store: e.st, AllowPrivateURLs: true})
 	u, _ := e.st.CreateUser(t.Context(), "due@example.com", "", testPassword, false)
 	ls, _ := e.st.ListLedgers(t.Context(), u.ID)
 	lid := ls[0].ID
@@ -660,7 +660,7 @@ func TestMCPNotifications(t *testing.T) {
 // someone who turned subscriptions off.
 func TestRenewalReminders(t *testing.T) {
 	e := newEnv(t)
-	s := New(Options{Store: e.st})
+	s := New(Options{Store: e.st, AllowPrivateURLs: true})
 	u, _ := e.st.CreateUser(t.Context(), "remind@example.com", "", testPassword, false)
 	ls, _ := e.st.ListLedgers(t.Context(), u.ID)
 	lid := ls[0].ID

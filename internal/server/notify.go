@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/xavier-niu/paylist/internal/netguard"
 	"github.com/xavier-niu/paylist/internal/store"
 )
 
@@ -447,6 +448,9 @@ func (s *Server) post(ctx context.Context, c *store.Channel, rep *report) error 
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return errors.New("it didn't answer in time")
+		}
+		if errors.Is(err, netguard.ErrBlocked) {
+			return netguard.ErrBlocked
 		}
 		var ue *url.Error
 		if errors.As(err, &ue) {

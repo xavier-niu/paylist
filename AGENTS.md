@@ -19,7 +19,7 @@ Left to the app on purpose: account settings (password, display name, theme, lan
 
 ### 2. The README is for users; details go in `docs/`
 
-`README.md` says what Paylist does and how to run it, in short, plain words a user reads at a glance. Don't write implementation details, edge cases or step-by-step behaviour there: they go in `docs/`, one file per area (`overview.md`, `spending.md`, `ledgers.md`, `subscriptions.md`, `agent.md`, `reports.md`, `mcp.md`, `development.md`).
+`README.md` says what Paylist does and how to run it, in short, plain words a user reads at a glance. Don't write implementation details, edge cases or step-by-step behaviour there: they go in `docs/`, one file per area (`overview.md`, `spending.md`, `ledgers.md`, `subscriptions.md`, `agent.md`, `reports.md`, `mcp.md`, `security.md`, `development.md`).
 
 When a feature changes, update its file in `docs/`. Touch the README only when what Paylist offers, or how to run it, changes.
 

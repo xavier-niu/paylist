@@ -267,7 +267,7 @@ export function App() {
   if (!session) {
     return (
       <>
-        <LoginView setup={config.needs_setup} onSignedIn={() => { setBooting(true); void boot() }} />
+        <LoginView setup={config.needs_setup} turnstileKey={config.turnstile_site_key} onSignedIn={() => { setBooting(true); void boot() }} />
         <Toaster />
       </>
     )

@@ -70,9 +70,17 @@ Environment:
   PAYLIST_SECRET          32-byte key (hex or base64) for encrypting stored API keys;
                             if unset, one is generated in the data directory
   PAYLIST_ADMIN_EMAIL     with PAYLIST_ADMIN_PASSWORD: create this admin on first start
-  PAYLIST_SECURE_COOKIES  set to 1 when served over HTTPS (e.g. behind a TLS proxy)
+  PAYLIST_SECURE_COOKIES  set to 1 to always mark the session cookie Secure (it is over TLS, or behind
+                            a proxy sending X-Forwarded-Proto: https)
   PAYLIST_PUBLIC_URL      how people reach the server (e.g. https://pay.example.com): the MCP address,
                             and reports' links (else the address the app was last opened at)
+  PAYLIST_TURNSTILE_SITE_KEY, PAYLIST_TURNSTILE_SECRET
+                          Cloudflare Turnstile keys: ask "Verify you are human" on sign-in
+  PAYLIST_TRUSTED_PROXIES addresses or CIDR ranges of the reverse proxies whose X-Forwarded-For and
+                            X-Forwarded-Proto are believed (default: any on loopback or a private address)
+  PAYLIST_ALLOW_PRIVATE_URLS
+                          set to 1 to let channels and AI models be on private addresses
+                            (a local ntfy or Ollama); otherwise only public ones are reached
   PAYLIST_PASSWORD        password for "user add" / "user passwd" instead of a prompt
   PAYLIST_DEV_FAKE        set to 1 to offer the offline demo model (demos and tests only)
   PAYLIST_DEMO_SEED       set to 1 to fill the PAYLIST_ADMIN_EMAIL account's empty table with demo data
@@ -135,10 +143,17 @@ func serve(args []string) error {
 		logger.Warn("demo model enabled (PAYLIST_DEV_FAKE=1); for development only")
 	}
 
+	proxies, err := server.ParseTrustedProxies(os.Getenv("PAYLIST_TRUSTED_PROXIES"))
+	if err != nil {
+		return err
+	}
 	app := server.New(server.Options{
 		Store: st, Static: static, AllowFake: allowFake, Logger: logger,
-		SecureCookies: os.Getenv("PAYLIST_SECURE_COOKIES") == "1",
-		PublicURL:     os.Getenv("PAYLIST_PUBLIC_URL"),
+		SecureCookies:    os.Getenv("PAYLIST_SECURE_COOKIES") == "1",
+		PublicURL:        os.Getenv("PAYLIST_PUBLIC_URL"),
+		AllowPrivateURLs: os.Getenv("PAYLIST_ALLOW_PRIVATE_URLS") == "1",
+		TrustedProxies:   proxies,
+		Turnstile:        server.NewTurnstile(os.Getenv("PAYLIST_TURNSTILE_SITE_KEY"), os.Getenv("PAYLIST_TURNSTILE_SECRET")),
 	})
 	srv := &http.Server{
 		Addr:              *addr,
@@ -292,7 +307,7 @@ func userCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := st.SetPassword(ctx, u.ID, pw, ""); err != nil {
+		if err := st.SetPassword(ctx, u.ID, pw, "", true); err != nil {
 			return err
 		}
 		fmt.Printf("Changed the password for %s and signed them out everywhere.\n", u.Email)

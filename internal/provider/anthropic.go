@@ -12,6 +12,8 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 	"github.com/anthropics/anthropic-sdk-go/v2/packages/param"
+
+	"github.com/xavier-niu/paylist/internal/netguard"
 )
 
 const DefaultAnthropicModel = "claude-opus-5-5"
@@ -25,11 +27,14 @@ type anthropicClient struct {
 	client anthropic.Client
 }
 
-func newAnthropic(cfg Config) *anthropicClient {
+func newAnthropic(cfg Config, httpClient *http.Client) *anthropicClient {
 	opts := []option.RequestOption{
 		option.WithAPIKey(cfg.APIKey),
 		option.WithMaxRetries(2),
 		option.WithRequestTimeout(10 * time.Minute),
+	}
+	if httpClient != nil {
+		opts = append(opts, option.WithHTTPClient(httpClient))
 	}
 	if cfg.BaseURL != "" {
 		opts = append(opts, option.WithBaseURL(cfg.BaseURL))
@@ -238,6 +243,9 @@ func anthropicError(ctx context.Context, err error) error {
 			}
 			return errorf(http.StatusBadGateway, "Anthropic error %d: %s", apiErr.StatusCode, msg)
 		}
+	}
+	if errors.Is(err, netguard.ErrBlocked) {
+		return errorf(http.StatusBadRequest, "%s.", netguard.ErrBlocked)
 	}
 	return errorf(http.StatusBadGateway, "Could not reach the Anthropic API.")
 }

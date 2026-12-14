@@ -232,8 +232,10 @@ func (s *Store) Authenticate(ctx context.Context, email, password string) (*User
 	return s.GetUser(ctx, id)
 }
 
-// SetPassword changes a password and signs the user out everywhere except keepToken.
-func (s *Store) SetPassword(ctx context.Context, userID int64, password, keepToken string) error {
+// SetPassword changes a password and signs the user out everywhere except
+// keepToken; with revokeTokens, their agent tokens stop working too (a reset,
+// after the account may have been taken).
+func (s *Store) SetPassword(ctx context.Context, userID int64, password, keepToken string, revokeTokens bool) error {
 	if err := ValidatePassword(password); err != nil {
 		return err
 	}
@@ -241,15 +243,27 @@ func (s *Store) SetPassword(ctx context.Context, userID int64, password, keepTok
 	if err != nil {
 		return err
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`, string(hash), now(), userID)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`, string(hash), now(), userID)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	_, err = s.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND token_hash != ?`, userID, tokenHash(keepToken))
-	return err
+	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND token_hash != ?`, userID, tokenHash(keepToken)); err != nil {
+		return err
+	}
+	if revokeTokens {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM agent_tokens WHERE user_id = ?`, userID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) SetAdmin(ctx context.Context, userID int64, admin bool) error {

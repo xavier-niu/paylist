@@ -454,7 +454,7 @@ type mcpChannelsIn struct {
 	Kind     string          `json:"kind,omitempty" jsonschema:"add: webhook (sent Paylist's JSON), slack, discord, feishu, dingtalk, wecom, bark or ntfy"`
 	Name     string          `json:"name,omitempty" jsonschema:"add or update: what to call it; its address's host when left out"`
 	URL      string          `json:"url,omitempty" jsonschema:"add or update: the address messages are POSTed to (the service's incoming webhook, a Bark key's address, an ntfy topic's)"`
-	Headers  *[]store.Header `json:"headers,omitempty" jsonschema:"add or update, webhook and ntfy only: headers to send, such as Authorization; on update, the whole list, where a header without a value keeps the one it had"`
+	Headers  *[]store.Header `json:"headers,omitempty" jsonschema:"add or update, webhook and ntfy only: headers to send, such as Authorization; on update, the whole list, where a header without a value keeps the one it had; with a new url, every header's value is given again (the ones kept go only to the address they were given for)"`
 	Language string          `json:"language,omitempty" jsonschema:"test: en or zh"`
 }
 
@@ -489,7 +489,9 @@ type mcpReportsOut struct {
 // caller returns.
 // newMCPServer serves the tools to one caller; via says through what ("agent"
 // for the agent page, "mcp" for outside agents), for entries' history.
-func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
+// With pinned, every call works on the caller's default ledger: a tool asked
+// for another is refused.
+func (s *Server) newMCPServer(caller mcpCallerFunc, via string, pinned bool) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "paylist", Title: "Paylist", Version: "1.0.0"},
 		&mcp.ServerOptions{Instructions: mcpInstructions})
 	yes, no := true, false
@@ -502,7 +504,12 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string) *mcp.Server {
 			return ctx, nil, err
 		}
 		ctx = store.WithActor(ctx, u.ID, via)
-		if strings.TrimSpace(want) == "" {
+		if pinned && strings.TrimSpace(want) != "" && strings.TrimSpace(want) != def {
+			if l, err := s.pickLedger(ctx, u, want); err != nil || strconv.FormatInt(l.ID, 10) != def {
+				return ctx, nil, errors.New("this works on one ledger only: leave ledger out")
+			}
+		}
+		if pinned || strings.TrimSpace(want) == "" {
 			want = def
 		}
 		l, err := s.pickLedger(ctx, u, want)
@@ -1400,7 +1407,7 @@ func (s *Server) mcpHandler() http.Handler {
 		}
 		return nil, "", errors.New("send an agent token: Authorization: Bearer plt_…")
 	}
-	srv := s.newMCPServer(caller, "mcp")
+	srv := s.newMCPServer(caller, "mcp", false)
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{
 		Stateless:    true,
 		JSONResponse: true,

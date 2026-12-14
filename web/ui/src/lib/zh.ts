@@ -489,6 +489,12 @@ export const ZH: Record<string, string> = {
   // Messages from the server
   "Email or password is incorrect.": "邮箱或密码不正确。",
   "Too many failed attempts. Wait 15 minutes and try again.": "失败次数太多，请 15 分钟后再试。",
+  "Verify you are human, then try again.": "请先完成人机验证，再试一次。",
+  "Couldn't check that you're human. Try again.": "无法完成人机验证，请再试一次。",
+  "Couldn't load the human check. Reload the page to try again.": "人机验证加载失败，请刷新页面重试。",
+  "Paylist doesn't connect to addresses on a private network.": "Paylist 不会连接内网地址。",
+  "Enter the API key again for the new base URL.": "换了接口地址，请重新填写 API 密钥。",
+  "A new address needs its headers' values again.": "换了地址，请重新填写请求头的值。",
   "Your session has ended. Sign in again.": "登录已过期，请重新登录。",
   "Sign in to continue.": "请先登录。",
   "Something went wrong on the server. Try again.": "服务器出错了，请重试。",

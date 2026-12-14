@@ -10,7 +10,7 @@ Chat with an assistant that works on the open ledger:
 >
 > at this rate, what will I spend this month?
 
-- **Bring your own key**: Anthropic (Claude), OpenAI, DeepSeek, OpenRouter, Qwen, Moonshot, Ollama, or any other OpenAI-compatible API with tool calling. Keys are stored encrypted on your server and never sent back to the browser.
+- **Bring your own key**: Anthropic (Claude), OpenAI, DeepSeek, OpenRouter, Qwen, Moonshot, Ollama, or any other OpenAI-compatible API with tool calling. Keys are stored encrypted on your server and never sent back to the browser. A model on a private address (a local Ollama) needs `PAYLIST_ALLOW_PRIVATE_URLS=1` ([Running on a public server](security.md#what-the-server-connects-to)).
 - It uses the same [MCP tools](mcp.md) as outside agents, and you see every call it makes, with what went in and what came back.
 - It works in the background: leave the page, or close it, and the turn goes on. The sidebar shows the agent at work, and a note says when it has replied. A turn that makes no progress for five minutes is closed.
 - Conversations are saved as they go, so you can pick one up later.
@@ -24,7 +24,7 @@ Chat with an assistant that works on the open ledger:
 - **Stop sharing** turns the link off. Shared again later, the conversation gets a new link, so the old one stays dead.
 - With another ledger open, **Share with … instead** moves the share to that ledger, keeping the link.
 - What the agent read from your other ledgers in the conversation is in it too: share with that in mind.
-- Deleting the conversation, or the ledger, ends the share.
+- Deleting the conversation, or the ledger, ends the share, and so does leaving the ledger (or being removed from it): share it again after coming back.
 
 ## Through OpenRouter
 

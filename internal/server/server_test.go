@@ -51,7 +51,7 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(rates.Close)
 	fxr := fx.New()
 	fxr.FrankfurterURL, fxr.OpenURL = rates.URL+"/f", rates.URL+"/o"
-	srv := httptest.NewServer(New(Options{Store: st, Static: static, AllowFake: true, FX: fxr}).Handler())
+	srv := httptest.NewServer(New(Options{Store: st, Static: static, AllowFake: true, FX: fxr, AllowPrivateURLs: true}).Handler())
 	t.Cleanup(srv.Close)
 	return &env{srv, st}
 }
