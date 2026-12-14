@@ -7,7 +7,7 @@ The ledger's entries, one month as a table, edited in place like a spreadsheet.
 - **Press N** anywhere to add an entry. **Shift+Enter** adds it and keeps the form open for the next one, listing those added so far to change or delete.
 - As you type a name, it offers the ones you've used before (by pinyin too: "kf" finds 咖啡), filling in the type, currency and last amount. The card stays as it is.
 - **Sums in amounts.** Any amount field takes a sum, such as `36.8-0.31` or `(20+15)/2` (× and ÷ too, and full-width signs). It shows the result as you type, becomes it when you leave the field, and is saved to the cent (36.49).
-- **Another currency.** Choose it at the bottom of the form and type the amount in it. Paylist converts it at that day's rate and saves it in the ledger's currency, with what you paid beside it (US$12.50). Rates are the European Central Bank's, from [Frankfurter](https://frankfurter.dev), or for currencies it doesn't cover, today's from [ExchangeRate-API](https://www.exchangerate-api.com).
+- **Another currency.** Choose it at the bottom of the form and type the amount in it. Paylist converts it at that day's rate and saves it in the ledger's currency, with what you paid beside it (US$12.50) in the ledger; in Overview's lists of entries (of a day, a type, a card or a month), it shows when you hover the amount. Rates are the European Central Bank's, from [Frankfurter](https://frankfurter.dev), or for currencies it doesn't cover, today's from [ExchangeRate-API](https://www.exchangerate-api.com).
 
 ## Refunds
 
