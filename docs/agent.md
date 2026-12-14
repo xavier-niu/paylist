@@ -32,7 +32,7 @@ Chat with an assistant that works on the open ledger:
 Settings → AI model lists the models you've saved: each one's name, service and model, with **Default** on the one used unless you pick another. Reports' suggestions use the default too.
 
 - **Add model** sets up a new one: a service (Anthropic, OpenRouter, …), a model, its key, and for OpenRouter its routing. The same service can be saved more than once, with other models, keys or routing.
-- **Name** is optional. Left empty, the model is called *service/model*, such as `OpenRouter/deepseek/deepseek-chat`, and the name follows the model when it changes.
+- **Name** is optional. Left empty, the model is called *service:model*, such as `OpenRouter:deepseek/deepseek-chat`, and the name follows the model when it changes.
 - **Make default** makes another one the default. The first model you save is the default.
 - **Delete** takes the model's key with it. Deleting the default makes the first one left the default.
 - Each key belongs to its model, and to its address: changing a model's base URL (or its kind of API) needs its key again.

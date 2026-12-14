@@ -32,9 +32,9 @@ export const PRESETS: Record<string, Preset> = {
     note: "Understands “add <name> <amount> [type] [card]”; anything else shows this month's statistics. For trying Paylist without a key." },
 }
 
-/** What a saved model is called: its name, else "{service}/{model}". */
+/** What a saved model is called: its name, else "{service}:{model}". */
 export function modelLabel(m: { name: string; preset: string; model: string }): string {
   if (m.name) return m.name
   const service = t(PRESETS[m.preset]?.label ?? m.preset)
-  return m.model ? `${service}/${m.model}` : service
+  return m.model ? `${service}:${m.model}` : service
 }

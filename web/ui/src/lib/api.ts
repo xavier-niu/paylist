@@ -80,7 +80,7 @@ export interface Routing {
   ignore?: string[]
 }
 
-/** One of the user's saved AI models: preset is the service it was set up from; name "" shows as "{service}/{model}". */
+/** One of the user's saved AI models: preset is the service it was set up from; name "" shows as "{service}:{model}". */
 export interface SavedModel extends ProviderConf {
   id: string
   preset: string

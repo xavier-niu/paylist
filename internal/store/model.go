@@ -32,7 +32,7 @@ type Routing struct {
 
 // SavedModel is one of a user's AI model setups. Preset is the service it
 // was set up from (anthropic, openrouter, custom and so on). Name is the
-// user's, or "" to be shown as "{service}/{model}", following the model.
+// user's, or "" to be shown as "{service}:{model}", following the model.
 type SavedModel struct {
 	ID     string `json:"id"`
 	Preset string `json:"preset"`
