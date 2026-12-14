@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -819,7 +820,7 @@ func TestModelRouting(t *testing.T) {
 		return e.do(t, c, "PUT", "/api/me/model", map[string]any{"preset": "openrouter", "kind": "openai", "base_url": "https://openrouter.ai/api/v1", "model": "deepseek/deepseek-chat", "routing": routing})
 	}
 	ms := decodeJSON[store.ModelSettings](t, put(map[string]any{"sort": "Price", "order": []string{" DeepInfra ", "deepinfra", "novita"}, "ignore": []string{""}}))
-	if r := ms.Providers["openrouter"].Routing; r == nil || r.Sort != "price" || len(r.Order) != 2 || r.Order[0] != "deepinfra" || len(r.Ignore) != 0 {
+	if r := defaultOf(ms).Routing; r == nil || r.Sort != "price" || len(r.Order) != 2 || r.Order[0] != "deepinfra" || len(r.Ignore) != 0 {
 		t.Fatalf("routing: %+v", r)
 	}
 	if code := status(t, put(map[string]any{"sort": "cheapest"})); code != 400 {
@@ -829,7 +830,7 @@ func TestModelRouting(t *testing.T) {
 		t.Errorf("not a slug: %d", code)
 	}
 	ms = decodeJSON[store.ModelSettings](t, put(map[string]any{"sort": ""}))
-	if r := ms.Providers["openrouter"].Routing; r != nil {
+	if r := defaultOf(ms).Routing; r != nil {
 		t.Errorf("routing that says nothing: %+v", r)
 	}
 }
@@ -923,3 +924,117 @@ func TestSharedChat(t *testing.T) {
 
 // allowPrivate lets the server reach the tests' own local servers.
 var allowPrivate = func() *bool { b := true; return &b }()
+
+// defaultOf is the default saved model.
+func defaultOf(ms store.ModelSettings) store.SavedModel {
+	for _, m := range ms.Models {
+		if m.ID == ms.Default {
+			return m
+		}
+	}
+	return store.SavedModel{}
+}
+
+// Saved models over HTTP: add, edit, make default, delete; keys never sent
+// back; another user's model is not found.
+func TestSavedModelsHTTP(t *testing.T) {
+	e := newEnv(t)
+	c := e.signIn(t, "models@example.com") // with the demo model, the default
+	other := e.signIn(t, "other@example.com")
+	body := func(resp *http.Response) (store.ModelSettings, string) {
+		t.Helper()
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != 200 {
+			t.Fatalf("%d %s", resp.StatusCode, raw)
+		}
+		var ms store.ModelSettings
+		if err := json.Unmarshal(raw, &ms); err != nil {
+			t.Fatal(err)
+		}
+		return ms, string(raw)
+	}
+	or := map[string]any{"preset": "openrouter", "kind": "openai", "base_url": "https://openrouter.ai/api/v1", "model": "x/a", "api_key": "sk-hidden-1"}
+	ms, raw := body(e.do(t, c, "POST", "/api/me/models", or))
+	id := ms.Models[len(ms.Models)-1].ID
+	if m := ms.Models[len(ms.Models)-1]; ms.Default == id || m.Preset != "openrouter" || !m.HasKey || m.Name != "" || strings.Contains(raw, "sk-hidden") {
+		t.Fatalf("added: %s", raw)
+	}
+	or["name"], or["model"] = "Cheap", "x/b"
+	delete(or, "api_key")
+	ms, _ = body(e.do(t, c, "PUT", "/api/me/models/"+id, or))
+	if m := ms.Models[len(ms.Models)-1]; m.Name != "Cheap" || m.Model != "x/b" || !m.HasKey {
+		t.Errorf("edited: %+v", ms)
+	}
+	if ms, _ = body(e.do(t, c, "POST", "/api/me/models/"+id+"/default", map[string]any{})); ms.Default != id {
+		t.Errorf("make default: %+v", ms)
+	}
+	// The older call saves the default, of that service, not a new one.
+	n := len(ms.Models)
+	if ms, _ = body(e.do(t, c, "PUT", "/api/me/model", map[string]any{"preset": "openrouter", "kind": "openai", "base_url": "https://openrouter.ai/api/v1", "model": "x/c"})); len(ms.Models) != n || defaultOf(ms).Model != "x/c" || defaultOf(ms).Name != "Cheap" {
+		t.Errorf("the older call: %+v", ms)
+	}
+	if _, raw = body(e.do(t, c, "GET", "/api/me", nil)); strings.Contains(raw, "sk-hidden") {
+		t.Errorf("a key sent back: %s", raw)
+	}
+	for _, req := range [][2]string{{"PUT", "/api/me/models/" + id}, {"POST", "/api/me/models/" + id + "/default"}, {"DELETE", "/api/me/models/" + id}} {
+		if code := status(t, e.do(t, other, req[0], req[1], or)); code != 404 {
+			t.Errorf("another's model, %s %s: %d", req[0], req[1], code)
+		}
+	}
+	if ms, _ = body(e.do(t, c, "DELETE", "/api/me/models/"+id, nil)); ms.Default == "" || ms.Default == id || len(ms.Models) != n-1 {
+		t.Errorf("deleted the default: %+v", ms)
+	}
+	for range store.MaxModels - len(ms.Models) {
+		body(e.do(t, c, "POST", "/api/me/models", or))
+	}
+	if code := status(t, e.do(t, c, "POST", "/api/me/models", or)); code != 400 {
+		t.Errorf("past the limit: %d", code)
+	}
+}
+
+// The agent page picks a model for a turn; the conversation keeps it, and
+// goes back to the default once it is deleted.
+func TestAgentTurnModel(t *testing.T) {
+	var hits atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		http.Error(w, "no", http.StatusServiceUnavailable)
+	}))
+	defer other.Close()
+	e := newEnv(t)
+	c := e.signIn(t, "pick@example.com") // the demo model, the default
+	ms := decodeJSON[store.ModelSettings](t, e.do(t, c, "POST", "/api/me/models", map[string]any{"preset": "custom", "kind": "openai", "base_url": other.URL, "model": "m"}))
+	fake, id := ms.Default, ms.Models[len(ms.Models)-1].ID
+	chatModel := func(chat string) string {
+		t.Helper()
+		got := decodeJSON[struct {
+			Chat store.ChatSummary `json:"chat"`
+		}](t, e.do(t, c, "GET", "/api/chats/"+chat, nil))
+		return got.Chat.Model
+	}
+
+	evs := readEvents(t, e.do(t, c, "POST", "/api/agent/chat", map[string]any{"model": id, "message": "hello"}))
+	chat := evs[0]["id"].(string)
+	if hits.Load() == 0 || chatModel(chat) != id {
+		t.Fatalf("the model picked: %d calls, chat on %q", hits.Load(), chatModel(chat))
+	}
+	before := hits.Load()
+	readEvents(t, e.do(t, c, "POST", "/api/agent/chat", map[string]any{"message": "hello"}))
+	if hits.Load() != before {
+		t.Errorf("a new conversation, without one picked, didn't use the default")
+	}
+	readEvents(t, e.do(t, c, "POST", "/api/agent/chat", map[string]any{"chat_id": chat, "message": "again"}))
+	if hits.Load() == before {
+		t.Errorf("continued, the conversation left its model")
+	}
+	if code := status(t, e.do(t, c, "POST", "/api/agent/chat", map[string]any{"chat_id": chat, "model": "nope", "message": "x"})); code != 404 {
+		t.Errorf("a model not saved: %d", code)
+	}
+	status(t, e.do(t, c, "DELETE", "/api/me/models/"+id, nil))
+	before = hits.Load()
+	readEvents(t, e.do(t, c, "POST", "/api/agent/chat", map[string]any{"chat_id": chat, "message": "and now"}))
+	if hits.Load() != before || chatModel(chat) != fake {
+		t.Errorf("its model deleted: %d calls, chat on %q", hits.Load()-before, chatModel(chat))
+	}
+}

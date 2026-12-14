@@ -80,10 +80,25 @@ export interface Routing {
   ignore?: string[]
 }
 
+/** One of the user's saved AI models: preset is the service it was set up from; name "" shows as "{service}/{model}". */
+export interface SavedModel extends ProviderConf {
+  id: string
+  preset: string
+  name: string
+  has_key: boolean
+}
+
+/** The user's saved models, and the default's id: the one used unless another is picked on the agent page ("" for none). */
 export interface ModelSettings {
-  active: string
-  providers: Record<string, ProviderConf>
-  has_key: Record<string, boolean>
+  default: string
+  models: SavedModel[]
+}
+
+/** A model as saved: api_key left out keeps the stored key, "" removes it. */
+export interface ModelInput extends ProviderConf {
+  preset: string
+  name: string
+  api_key?: string
 }
 
 export interface Config {
@@ -480,6 +495,8 @@ export interface ChatSummary {
   /** Shared with the members of a ledger, to read: the link's id (#/agent/shared/{id}), and the ledger. */
   share_id?: string
   share_ledger?: number
+  /** The saved model it was last continued with (only when one conversation is fetched). */
+  model?: string
 }
 
 /** A conversation shared with a ledger, as one of its members reads it. */
@@ -558,8 +575,10 @@ export const api = {
   /** Your name, as others see you (unique; empty shows your email). */
   setName: (name: string) => request<User>("PUT", "/api/me/name", { name }),
   changePassword: (current: string, next: string) => request<{ ok: boolean }>("PUT", "/api/me/password", { current, new: next }),
-  saveModel: (preset: string, conf: ProviderConf, apiKey?: string | null) =>
-    request<ModelSettings>("PUT", "/api/me/model", { preset, ...conf, ...(apiKey === undefined ? {} : { api_key: apiKey ?? "" }) }),
+  addModel: (body: ModelInput) => request<ModelSettings>("POST", "/api/me/models", body),
+  editModel: (id: string, body: ModelInput) => request<ModelSettings>("PUT", `/api/me/models/${encodeURIComponent(id)}`, body),
+  setDefaultModel: (id: string) => request<ModelSettings>("POST", `/api/me/models/${encodeURIComponent(id)}/default`, {}),
+  deleteModel: (id: string) => request<ModelSettings>("DELETE", `/api/me/models/${encodeURIComponent(id)}`),
 
   channels: () => request<Channel[]>("GET", "/api/channels"),
   addChannel: (c: ChannelInput) => request<Channel>("POST", "/api/channels", c),
@@ -674,7 +693,7 @@ export const api = {
   stopChat: (id: string) => request<{ ok: boolean }>("POST", `/api/chats/${id}/stop`, {}),
 
   /** Starts an agent turn and follows it, calling onEvent for each event. It runs on if this stops following (signal). */
-  agentTurn(body: { chat_id?: string; message: string; attachments?: Attachment[] }, onEvent: (e: AgentEvent) => void, signal: AbortSignal) {
+  agentTurn(body: { chat_id?: string; model?: string; message: string; attachments?: Attachment[] }, onEvent: (e: AgentEvent) => void, signal: AbortSignal) {
     return readEvents(
       fetch("/api/agent/chat", {
         method: "POST",

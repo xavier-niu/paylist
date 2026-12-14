@@ -36,7 +36,7 @@ Each at the time and in the language you pick, to the channels you pick. **Send 
 
 ## AI suggestion
 
-With an AI model chosen in Settings and the switch on, the note ends with a short paragraph on what was unusual, such as what is behind the types that rose or fell (one large purchase, many small ones, something new), and a suggestion or two for keeping the next day, week or month at or below its usual.
+With a default AI model in Settings and the switch on, the note ends with a short paragraph on what was unusual, such as what is behind the types that rose or fell (one large purchase, many small ones, something new), and a suggestion or two for keeping the next day, week or month at or below its usual.
 
 - A daily or weekly one also looks at where the month is heading: when a few heavy days or weeks are pushing it over its usual, it says how to pace the rest of it.
 - A monthly one also sets the month in its year, against last year's same months.

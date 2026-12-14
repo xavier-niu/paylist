@@ -658,7 +658,7 @@ func suggestPrompt(period, lang string) string {
 // they have no model (or only the demo one), and an error when it fails. A
 // step that fails on the provider's side is tried again (retrying).
 func (s *Server) suggest(ctx context.Context, u *store.User, l *store.Ledger, rep *report, lang string) (string, error) {
-	client, cfg, err := s.providerClientFor(ctx, u.ID)
+	client, cfg, err := s.providerClientFor(ctx, u.ID, "")
 	if err != nil || cfg.Kind == "fake" {
 		return "", nil
 	}

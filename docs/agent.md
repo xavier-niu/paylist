@@ -11,6 +11,7 @@ Chat with an assistant that works on the open ledger:
 > at this rate, what will I spend this month?
 
 - **Bring your own key**: Anthropic (Claude), OpenAI, DeepSeek, OpenRouter, Qwen, Moonshot, Ollama, or any other OpenAI-compatible API with tool calling. Keys are stored encrypted on your server and never sent back to the browser. A model on a private address (a local Ollama) needs an admin to allow private addresses ([Running on a public server](security.md#what-the-server-connects-to)).
+- **Several models**: save up to 20, each with its own name, service, model and key, mark one the default, and pick another for a conversation ([Saved models](#saved-models)).
 - It uses the same [MCP tools](mcp.md) as outside agents, and you see every call it makes, with what went in and what came back.
 - It works in the background: leave the page, or close it, and the turn goes on. The sidebar shows the agent at work, and a note says when it has replied. A turn that makes no progress for five minutes is closed.
 - Conversations are saved as they go, so you can pick one up later.
@@ -25,6 +26,20 @@ Chat with an assistant that works on the open ledger:
 - With another ledger open, **Share with … instead** moves the share to that ledger, keeping the link.
 - What the agent read from your other ledgers in the conversation is in it too: share with that in mind.
 - Deleting the conversation, or the ledger, ends the share, and so does leaving the ledger (or being removed from it): share it again after coming back.
+
+## Saved models
+
+Settings → AI model lists the models you've saved: each one's name, service and model, with **Default** on the one used unless you pick another. Reports' suggestions use the default too.
+
+- **Add model** sets up a new one: a service (Anthropic, OpenRouter, …), a model, its key, and for OpenRouter its routing. The same service can be saved more than once, with other models, keys or routing.
+- **Name** is optional. Left empty, the model is called *service/model*, such as `OpenRouter/deepseek/deepseek-chat`, and the name follows the model when it changes.
+- **Make default** makes another one the default. The first model you save is the default.
+- **Delete** takes the model's key with it. Deleting the default makes the first one left the default.
+- Each key belongs to its model, and to its address: changing a model's base URL (or its kind of API) needs its key again.
+
+On the agent page, the model's name under the message box opens the list of your saved models. A new conversation starts with the default; pick another, and the conversation goes on with it from the next message. A conversation keeps the model it was last continued with, so opening it again picks that one, unless it has since been deleted, when the default takes over.
+
+Setups saved before models had names are your first saved models, keys and all, with the one in use the default.
 
 ## Through OpenRouter
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react"
-import { ArrowUpIcon, CheckIcon, ChevronRightIcon, FileTextIcon, HistoryIcon, LinkIcon, LockIcon, MessageSquareIcon, PaperclipIcon, Share2Icon, SparklesIcon, SquareIcon, SquarePenIcon, Trash2Icon, UploadIcon, UsersIcon, XIcon } from "lucide-react"
+import { ArrowUpIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, FileTextIcon, HistoryIcon, LinkIcon, LockIcon, MessageSquareIcon, PaperclipIcon, Share2Icon, SparklesIcon, SquareIcon, SquarePenIcon, Trash2Icon, UploadIcon, UsersIcon, XIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { useConfirm } from "@/components/confirm"
@@ -8,10 +8,10 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Loading, Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import * as runs from "@/lib/agent-runs"
-import { api, ApiError, type AgentEvent, type ChatMessage, type ChatSummary, type SharedChat, type ToolCall, type ToolResult } from "@/lib/api"
+import { api, ApiError, type AgentEvent, type ChatMessage, type ChatSummary, type SavedModel, type SharedChat, type ToolCall, type ToolResult } from "@/lib/api"
 import { ACCEPT, isImage, readAttachments, sizeLabel, type Attachment } from "@/lib/attachments"
 import { renderMarkdown } from "@/lib/markdown"
-import { PRESETS } from "@/lib/presets"
+import { modelLabel, PRESETS } from "@/lib/presets"
 import { useApp } from "@/lib/state"
 import { cn } from "@/lib/utils"
 import { locale, t, tParts } from "@/lib/i18n"
@@ -209,11 +209,57 @@ function ChatItems({ items, running }: { items: Item[]; running: boolean }) {
   )
 }
 
+/** The model a conversation goes on with: the saved models, the default marked. */
+function ModelPicker({ current, label, onPick }: { current: SavedModel; label: string; onPick: (id: string) => void }) {
+  const { model } = useApp()
+  const [open, setOpen] = useState(false)
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button type="button" className="pill soft !h-7 max-w-[60%] gap-1 !px-3 text-[12.5px] text-ink-2" aria-label={t("Model for this conversation")} title={modelLabel(current)}>
+          <span className="truncate">{label}</span>
+          <ChevronDownIcon className="size-3.5 shrink-0" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent data-sheet align="start" side="top" sideOffset={8} className="w-80 gap-0 rounded-[14px] border border-rule-2 p-1.5 shadow-[0_16px_48px_rgb(0_0_0/.18)] ring-0">
+        <div data-list className="max-h-80 overflow-y-auto" role="listbox" aria-label={t("Model for this conversation")}>
+          {model.models.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              role="option"
+              aria-selected={m.id === current.id}
+              onClick={() => {
+                onPick(m.id)
+                setOpen(false)
+              }}
+              className={cn("flex w-full items-center gap-2 rounded-[10px] px-2.5 py-2 text-left hover:bg-wash", m.id === current.id && "bg-wash")}
+            >
+              <CheckIcon className={cn("size-3.5 shrink-0", m.id !== current.id && "invisible")} />
+              <span className="grid min-w-0 flex-1">
+                <span className="truncate text-[14px]">{modelLabel(m)}</span>
+                <span className="truncate text-[12px] text-ink-2">{[t(PRESETS[m.preset]?.label ?? m.preset), m.model].filter(Boolean).join(" · ")}</span>
+              </span>
+              {m.id === model.default && <span className="shrink-0 text-[12px] text-muted-foreground">{t("Default")}</span>}
+            </button>
+          ))}
+        </div>
+        <a href="#/settings" onClick={() => setOpen(false)} className="mt-1 block border-t border-rule px-2.5 pt-2 pb-1 text-[13px] text-ink-2 hover:text-ink">
+          {t("Manage models")}
+        </a>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
 export function AgentView({ chatId }: { chatId: string }) {
   const { model } = useApp()
   const [chats, setChats] = useState<ChatSummary[]>([])
   const [items, setItems] = useState<Item[]>([])
   const [loading, setLoading] = useState(false)
+  // The model picked for this conversation ("" for the default).
+  const [picked, setPicked] = useState("")
+  const current = model.models.find((m) => m.id === picked) ?? model.models.find((m) => m.id === model.default)
   const [running, setRunning] = useState(false)
   const [input, setInput] = useState("")
   // Files waiting to go with the next message; dragging some over the page shows where to drop them.
@@ -321,12 +367,14 @@ export function AgentView({ chatId }: { chatId: string }) {
     abortRef.current = null
     setRunning(false)
     setItems([])
+    setPicked("")
     if (!chatId) return
     setLoading(true)
     api
       .chat(chatId)
       .then((c) => {
         if (currentRef.current !== chatId) return
+        setPicked(c.chat.model ?? "")
         if (c.running) {
           setItems(toItems(c.messages.slice(0, c.turn_start)))
           void follow(chatId)
@@ -406,12 +454,12 @@ export function AgentView({ chatId }: { chatId: string }) {
     const ctrl = new AbortController()
     abortRef.current = ctrl
     try {
-      await api.agentTurn({ chat_id: currentRef.current || undefined, message: text, attachments: attachments.length ? attachments : undefined }, apply, ctrl.signal)
+      await api.agentTurn({ chat_id: currentRef.current || undefined, model: current?.id, message: text, attachments: attachments.length ? attachments : undefined }, apply, ctrl.signal)
     } catch (e) {
       // Aborted: the page left, and the turn runs on without it.
       if (!ctrl.signal.aborted) {
         const msg = (e as Error).message
-        setItems((l) => [...l, { kind: "error", text: e instanceof ApiError && e.status === 401 && !model.active ? t("Choose a model in Settings first.") : msg }])
+        setItems((l) => [...l, { kind: "error", text: e instanceof ApiError && e.status === 401 && !current ? t("Choose a model in Settings first.") : msg }])
       }
     } finally {
       if (abortRef.current === ctrl) abortRef.current = null
@@ -448,6 +496,7 @@ export function AgentView({ chatId }: { chatId: string }) {
     abortRef.current = null
     setRunning(false)
     currentRef.current = ""
+    setPicked("")
     runs.setViewing("")
     runs.setLastChat("")
     setItems([])
@@ -467,8 +516,7 @@ export function AgentView({ chatId }: { chatId: string }) {
       },
     })
 
-  const provider = model.active ? model.providers[model.active] : undefined
-  const providerLabel = provider ? (provider.kind === "fake" ? t("Demo model") : provider.model || t(PRESETS[model.active]?.label ?? "") || provider.kind) : ""
+  const providerLabel = current ? (current.kind === "fake" && !current.name ? t("Demo model") : current.name || current.model || t(PRESETS[current.preset]?.label ?? "") || current.kind) : ""
   const last = items[items.length - 1]
   const thinking = running && (!last || last.kind === "user" || (last.kind === "tool" && !!last.result))
   const active = currentRef.current || chatId
@@ -546,7 +594,7 @@ export function AgentView({ chatId }: { chatId: string }) {
                 <SparklesIcon className="size-5" />
               </span>
               <h2 className="mt-4 text-[15px] font-semibold">{t("Ask about your spending, or tell me what to write down")}</h2>
-              {!model.active && (
+              {!current && (
                 <a href="#/settings" className="mt-1.5 text-[13px] text-ink-2 underline underline-offset-3 hover:text-ink">
                   {t("Choose a model in Settings")}
                 </a>
@@ -564,7 +612,7 @@ export function AgentView({ chatId }: { chatId: string }) {
       </div>
 
       <form onSubmit={submit} className="mx-auto w-full max-w-[760px] pt-2 pb-4">
-        {empty && model.active && (
+        {empty && current && (
           <div className="mb-3 flex flex-wrap gap-2">
             {SUGGESTIONS().map((s) => (
               <button key={s} type="button" className="pill !h-8 text-[13.5px]" onClick={() => void send(s, [])} disabled={running}>
@@ -616,7 +664,7 @@ export function AgentView({ chatId }: { chatId: string }) {
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={onKey}
             rows={1}
-            placeholder={model.active ? t("Ask anything, or tell me what to add…") : t("Choose a model in Settings first")}
+            placeholder={current ? t("Ask anything, or tell me what to add…") : t("Choose a model in Settings first")}
             aria-label={t("Message")}
             maxLength={8000}
             className="max-h-40 min-h-10 w-full resize-none bg-transparent px-2.5 py-2 text-[14.5px] outline-none placeholder:text-muted-foreground [field-sizing:content]"
@@ -637,16 +685,20 @@ export function AgentView({ chatId }: { chatId: string }) {
                 e.target.value = ""
               }}
             />
-            <a href="#/settings" className="pill soft !h-7 max-w-[60%] !px-3 text-[12.5px] text-ink-2">
-              <span className="truncate">{providerLabel || t("No model")}</span>
-            </a>
+            {current ? (
+              <ModelPicker current={current} label={providerLabel} onPick={setPicked} />
+            ) : (
+              <a href="#/settings" className="pill soft !h-7 max-w-[60%] !px-3 text-[12.5px] text-ink-2">
+                <span className="truncate">{t("No model")}</span>
+              </a>
+            )}
             <span className="flex-1" />
             {running ? (
               <button type="button" aria-label={t("Stop")} title={t("Stop")} onClick={stop} className="grid size-8 place-items-center rounded-full bg-ink text-paper">
                 <SquareIcon className="size-3 fill-current" />
               </button>
             ) : (
-              <button type="submit" aria-label={t("Send")} disabled={(!input.trim() && files.length === 0) || !model.active} className="grid size-8 place-items-center rounded-full bg-ink text-paper disabled:opacity-25">
+              <button type="submit" aria-label={t("Send")} disabled={(!input.trim() && files.length === 0) || !current} className="grid size-8 place-items-center rounded-full bg-ink text-paper disabled:opacity-25">
                 <ArrowUpIcon className="size-4" />
               </button>
             )}

@@ -228,7 +228,7 @@ func TestReportByModel(t *testing.T) {
 	}))
 	t.Cleanup(model.Close)
 	key := "k"
-	if _, err := e.st.SaveProvider(t.Context(), u.ID, "custom", store.ProviderConf{Kind: "openai", BaseURL: model.URL, Model: "m"}, &key); err != nil {
+	if _, _, err := e.st.SaveModel(t.Context(), u.ID, "", store.ModelInput{Preset: "custom", ProviderConf: store.ProviderConf{Kind: "openai", BaseURL: model.URL, Model: "m"}}, &key); err != nil {
 		t.Fatal(err)
 	}
 

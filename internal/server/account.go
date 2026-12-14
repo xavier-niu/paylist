@@ -132,6 +132,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 
 type modelRequest struct {
 	Preset  string  `json:"preset"`
+	Name    string  `json:"name"` // "": shown as "{service}/{model}"
 	Kind    string  `json:"kind"`
 	BaseURL string  `json:"base_url"`
 	Model   string  `json:"model"`
@@ -181,52 +182,119 @@ func cleanRouting(r *store.Routing) (*store.Routing, error) {
 	return &store.Routing{Sort: sort, Order: order, Ignore: ignore}, nil
 }
 
-func (s *Server) handleSaveModel(w http.ResponseWriter, r *http.Request) {
-	u := currentUser(r.Context())
+// modelInput checks a saved model as given, writing the error if it isn't
+// one.
+func (s *Server) modelInput(w http.ResponseWriter, r *http.Request) (store.ModelInput, *string, bool) {
 	var req modelRequest
 	if !decode(w, r, &req) {
-		return
+		return store.ModelInput{}, nil, false
 	}
 	switch req.Kind {
 	case "openai", "anthropic":
 	case "fake":
 		if !s.opts.AllowFake {
 			writeError(w, http.StatusBadRequest, "The fake provider is not enabled on this server.")
-			return
+			return store.ModelInput{}, nil, false
 		}
 	default:
 		writeError(w, http.StatusBadRequest, "Choose a provider.")
-		return
+		return store.ModelInput{}, nil, false
 	}
 	conf := store.ProviderConf{Kind: req.Kind, BaseURL: strings.TrimSpace(req.BaseURL), Model: strings.TrimSpace(req.Model)}
 	if req.Kind == "openai" {
 		routing, err := cleanRouting(req.Routing)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, sentence(err))
-			return
+			return store.ModelInput{}, nil, false
 		}
 		conf.Routing = routing
 	}
-	ms, err := s.opts.Store.SaveProvider(r.Context(), u.ID, req.Preset, conf, req.APIKey)
-	if errors.Is(err, store.ErrKeyAgain) {
+	return store.ModelInput{Preset: req.Preset, Name: req.Name, ProviderConf: conf}, req.APIKey, true
+}
+
+// writeModels answers a change to the saved models.
+func (s *Server) writeModels(w http.ResponseWriter, ms store.ModelSettings, err error) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "That model isn't saved.")
+	case errors.Is(err, store.ErrKeyAgain):
 		writeError(w, http.StatusBadRequest, "Enter the API key again for the new base URL.")
-		return
-	}
-	if err != nil {
+	case errors.Is(err, store.ErrTooManyModels):
+		writeError(w, http.StatusBadRequest, "You can save at most 20 models. Delete one first.") // store.MaxModels
+	case err != nil:
 		writeError(w, http.StatusBadRequest, sentence(err))
+	default:
+		writeJSON(w, http.StatusOK, ms)
+	}
+}
+
+// handleAddModel saves a new model; with no default, it is the default.
+func (s *Server) handleAddModel(w http.ResponseWriter, r *http.Request) {
+	in, key, ok := s.modelInput(w, r)
+	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, ms)
+	ms, _, err := s.opts.Store.SaveModel(r.Context(), currentUser(r.Context()).ID, "", in, key)
+	s.writeModels(w, ms, err)
 }
 
-// providerClient builds a client from the signed-in user's saved provider and key.
-func (s *Server) providerClient(r *http.Request) (provider.Client, provider.Config, error) {
-	return s.providerClientFor(r.Context(), currentUser(r.Context()).ID)
+// handleEditModel saves a change to a model.
+func (s *Server) handleEditModel(w http.ResponseWriter, r *http.Request) {
+	in, key, ok := s.modelInput(w, r)
+	if !ok {
+		return
+	}
+	ms, _, err := s.opts.Store.SaveModel(r.Context(), currentUser(r.Context()).ID, r.PathValue("id"), in, key)
+	s.writeModels(w, ms, err)
 }
 
-// providerClientFor is the model a user has chosen, with their key.
-func (s *Server) providerClientFor(ctx context.Context, userID int64) (provider.Client, provider.Config, error) {
-	_, conf, key, err := s.opts.Store.ActiveProvider(ctx, userID)
+// handleDefaultModel makes a model the default, used unless another is
+// chosen on the agent page, and for reports.
+func (s *Server) handleDefaultModel(w http.ResponseWriter, r *http.Request) {
+	ms, err := s.opts.Store.SetDefaultModel(r.Context(), currentUser(r.Context()).ID, r.PathValue("id"))
+	s.writeModels(w, ms, err)
+}
+
+func (s *Server) handleDeleteModel(w http.ResponseWriter, r *http.Request) {
+	ms, err := s.opts.Store.DeleteModel(r.Context(), currentUser(r.Context()).ID, r.PathValue("id"))
+	s.writeModels(w, ms, err)
+}
+
+// handleSaveModel is the older call, from when there was one setup a
+// service: it saves the default if it is that service's, else the first
+// of that service's, else a new one, and makes it the default.
+func (s *Server) handleSaveModel(w http.ResponseWriter, r *http.Request) {
+	u := currentUser(r.Context())
+	in, key, ok := s.modelInput(w, r)
+	if !ok {
+		return
+	}
+	ms, err := s.opts.Store.GetModelSettings(r.Context(), u.ID)
+	if err != nil {
+		s.internalError(w, err)
+		return
+	}
+	id, name := "", ""
+	for _, m := range ms.Models {
+		if m.Preset == strings.TrimSpace(in.Preset) && (id == "" || m.ID == ms.Default) {
+			id, name = m.ID, m.Name
+		}
+	}
+	in.Name = name // it never gives one: keep the model's
+	ms, id, err = s.opts.Store.SaveModel(r.Context(), u.ID, id, in, key)
+	if err == nil {
+		ms, err = s.opts.Store.SetDefaultModel(r.Context(), u.ID, id)
+	}
+	s.writeModels(w, ms, err)
+}
+
+// providerClientFor is a client for one of a user's saved models, by id,
+// with its key: their default when id is "".
+func (s *Server) providerClientFor(ctx context.Context, userID int64, id string) (provider.Client, provider.Config, error) {
+	conf, key, err := s.opts.Store.ModelFor(ctx, userID, id)
+	if errors.Is(err, store.ErrNotFound) && id != "" {
+		return nil, provider.Config{}, &provider.Error{Msg: "That model isn't saved. Choose another.", Status: http.StatusNotFound}
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, provider.Config{}, &provider.Error{Msg: "Choose an AI model and add your API key in Settings first.", Status: http.StatusBadRequest}
 	}

@@ -23,6 +23,9 @@ type ChatSummary struct {
 	// Shared with the members of a ledger, to read: the link's id, and the ledger.
 	ShareID     string `json:"share_id,omitempty"`
 	ShareLedger int64  `json:"share_ledger,omitempty"`
+	// Model is the saved model it was last continued with (only from
+	// GetChat).
+	Model string `json:"model,omitempty"`
 }
 
 type Chat struct {
@@ -69,8 +72,8 @@ func (s *Store) ListChats(ctx context.Context, userID int64) ([]ChatSummary, err
 func (s *Store) GetChat(ctx context.Context, userID int64, id string) (*Chat, error) {
 	var c Chat
 	var msgs string
-	err := s.db.QueryRowContext(ctx, `SELECT id, title, messages, created_at, updated_at, `+chatShareCols+` FROM agent_chats WHERE user_id = ? AND id = ?`,
-		userID, id).Scan(&c.ID, &c.Title, &msgs, &c.CreatedAt, &c.UpdatedAt, &c.ShareID, &c.ShareLedger)
+	err := s.db.QueryRowContext(ctx, `SELECT id, title, messages, created_at, updated_at, model, `+chatShareCols+` FROM agent_chats WHERE user_id = ? AND id = ?`,
+		userID, id).Scan(&c.ID, &c.Title, &msgs, &c.CreatedAt, &c.UpdatedAt, &c.Model, &c.ShareID, &c.ShareLedger)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -81,14 +84,14 @@ func (s *Store) GetChat(ctx context.Context, userID int64, id string) (*Chat, er
 	return &c, nil
 }
 
-// SaveChat creates or replaces a conversation. The title is kept from the
-// first save.
-func (s *Store) SaveChat(ctx context.Context, userID int64, id, title string, messages json.RawMessage) error {
+// SaveChat creates or replaces a conversation, continued with the saved
+// model given. The title is kept from the first save.
+func (s *Store) SaveChat(ctx context.Context, userID int64, id, title, model string, messages json.RawMessage) error {
 	ts := now()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO agent_chats (id, user_id, title, messages, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT (user_id, id) DO UPDATE SET messages = excluded.messages, updated_at = excluded.updated_at`,
-		id, userID, chatTitle(title), string(messages), ts, ts)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO agent_chats (id, user_id, title, model, messages, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (user_id, id) DO UPDATE SET messages = excluded.messages, model = excluded.model, updated_at = excluded.updated_at`,
+		id, userID, chatTitle(title), model, string(messages), ts, ts)
 	if err != nil {
 		return err
 	}

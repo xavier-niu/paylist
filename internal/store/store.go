@@ -394,6 +394,12 @@ var migrations = []string{
 		SELECT id, ledger_id, subscription_id, renewal, deleted_at FROM deleted_renewals;
 	DROP TABLE deleted_renewals;
 	ALTER TABLE deleted_renewals_by_ledger RENAME TO deleted_renewals;`,
+	// Saved AI models, a JSON list: while NULL, the setups by service in
+	// providers are read as the saved models (see loadModel).
+	`ALTER TABLE model_settings ADD COLUMN models TEXT;`,
+	// The saved model a conversation was last continued with ('' for the
+	// default).
+	`ALTER TABLE agent_chats ADD COLUMN model TEXT NOT NULL DEFAULT '';`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

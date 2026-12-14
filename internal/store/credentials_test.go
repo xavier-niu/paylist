@@ -12,24 +12,25 @@ func TestCredentialsStayWithTheirAddress(t *testing.T) {
 	st, u := newStore(t)
 
 	key := "sk-secret"
-	conf := ProviderConf{Kind: "openai", BaseURL: "https://api.example.com/v1", Model: "m"}
-	if _, err := st.SaveProvider(ctx, u.ID, "custom", conf, &key); err != nil {
+	in := ModelInput{Preset: "custom", ProviderConf: ProviderConf{Kind: "openai", BaseURL: "https://api.example.com/v1", Model: "m"}}
+	_, id, err := st.SaveModel(ctx, u.ID, "", in, &key)
+	if err != nil {
 		t.Fatal(err)
 	}
-	conf.Model = "m2" // the same address: the key stays
-	if _, err := st.SaveProvider(ctx, u.ID, "custom", conf, nil); err != nil {
+	in.Model = "m2" // the same address: the key stays
+	if _, _, err := st.SaveModel(ctx, u.ID, id, in, nil); err != nil {
 		t.Fatal(err)
 	}
-	moved := conf
+	moved := in
 	moved.BaseURL = "https://evil.example.net/v1"
-	if _, err := st.SaveProvider(ctx, u.ID, "custom", moved, nil); !errors.Is(err, ErrKeyAgain) {
+	if _, _, err := st.SaveModel(ctx, u.ID, id, moved, nil); !errors.Is(err, ErrKeyAgain) {
 		t.Fatalf("moved without the key: %v", err)
 	}
 	other := "sk-other"
-	if _, err := st.SaveProvider(ctx, u.ID, "custom", moved, &other); err != nil {
+	if _, _, err := st.SaveModel(ctx, u.ID, id, moved, &other); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, k, _ := st.ActiveProvider(ctx, u.ID); k != "sk-other" {
+	if _, k, _ := st.ModelFor(ctx, u.ID, ""); k != "sk-other" {
 		t.Fatalf("key: %q", k)
 	}
 
@@ -88,7 +89,7 @@ func TestLeavingEndsShares(t *testing.T) {
 	if _, err := st.AddLedgerMember(ctx, l, "m@example.com", RoleEditor); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SaveChat(ctx, m.ID, "abcdef12", "Hi", []byte(`[]`)); err != nil {
+	if err := st.SaveChat(ctx, m.ID, "abcdef12", "Hi", "", []byte(`[]`)); err != nil {
 		t.Fatal(err)
 	}
 	share, err := st.ShareChat(ctx, m.ID, "abcdef12", l)

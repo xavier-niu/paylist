@@ -242,7 +242,9 @@ func checkAttachments(in []provider.Attachment) ([]provider.Attachment, error) {
 	return out, nil
 }
 
-// handleAgentChat starts a turn: {chat_id?, message, attachments?, today?},
+// handleAgentChat starts a turn: {chat_id?, model?, message, attachments?,
+// today?}, with the saved model given; else the one the conversation was
+// last continued with, if it is still saved; else the default,
 // and follows it as NDJSON events. The turn goes on if the page goes; GET
 // /api/chats/{id}/stream follows it again, and POST …/stop stops it.
 //
@@ -258,6 +260,7 @@ func (s *Server) handleAgentChat(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r.Context())
 	var req struct {
 		ChatID      string                `json:"chat_id"`
+		Model       string                `json:"model"` // a saved model's id
 		Message     string                `json:"message"`
 		Attachments []provider.Attachment `json:"attachments"`
 		Today       string                `json:"today"`
@@ -275,12 +278,6 @@ func (s *Server) handleAgentChat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("Write a message of 1–%d characters.", maxAgentMessageChars))
 		return
 	}
-	client, _, err := s.providerClient(r)
-	if err != nil {
-		writeProviderError(w, err)
-		return
-	}
-
 	var history []provider.Message
 	id, title := req.ChatID, req.Message
 	if title == "" {
@@ -305,8 +302,24 @@ func (s *Server) handleAgentChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		title = c.Title
+		if req.Model == "" {
+			if _, _, err := s.opts.Store.ModelFor(r.Context(), u.ID, c.Model); err == nil {
+				req.Model = c.Model
+			}
+		}
 	} else {
 		id = store.NewChatID()
+	}
+	if req.Model == "" {
+		m, _, err := s.opts.Store.ModelFor(r.Context(), u.ID, "")
+		if err == nil {
+			req.Model = m.ID
+		}
+	}
+	client, _, err := s.providerClientFor(r.Context(), u.ID, req.Model)
+	if err != nil {
+		writeProviderError(w, err)
+		return
 	}
 	if len(history) >= maxChatHistory {
 		writeError(w, http.StatusBadRequest, "This conversation is very long. Start a new one.")
@@ -342,7 +355,7 @@ func (s *Server) handleAgentChat(w http.ResponseWriter, r *http.Request) {
 	save := func(h []provider.Message) {
 		b, err := json.Marshal(h)
 		if err == nil {
-			err = s.opts.Store.SaveChat(context.WithoutCancel(ctx), u.ID, id, title, b)
+			err = s.opts.Store.SaveChat(context.WithoutCancel(ctx), u.ID, id, title, req.Model, b)
 		}
 		if err != nil {
 			s.opts.Logger.Error("save agent chat", "err", err)

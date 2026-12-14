@@ -8,8 +8,8 @@ import { ChannelDialog, kindName } from "@/components/channel-dialog"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Spinner } from "@/components/ui/spinner"
 import { useTurnstile } from "@/components/turnstile"
-import { api, type AgentToken, type Channel, type ServerSettings, type User } from "@/lib/api"
-import { PRESETS } from "@/lib/presets"
+import { api, type AgentToken, type Channel, type SavedModel, type ServerSettings, type User } from "@/lib/api"
+import { modelLabel, PRESETS } from "@/lib/presets"
 import { applyTheme, useApp } from "@/lib/state"
 import { cn } from "@/lib/utils"
 import { lang, locale, setLanguage, t, tParts, useLang, type LangPref } from "@/lib/i18n"
@@ -58,11 +58,105 @@ function CopyButton({ text, label = t("Copy") }: { text: string; label?: string 
 // ---------------------------------------------------------------- AI model
 
 function ModelSection() {
-  const { model, setModel, config } = useApp()
+  const { model, setModel } = useApp()
+  // The form: a model being edited, a new one, or none open.
+  const [editing, setEditing] = useState<SavedModel | "new" | null>(model.models.length ? null : "new")
+  const [busy, setBusy] = useState("")
+  const [ask, confirmEl] = useConfirm()
+  const iconBtn = "grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-wash hover:text-ink disabled:opacity-40"
+
+  const makeDefault = async (m: SavedModel) => {
+    setBusy(m.id)
+    try {
+      setModel(await api.setDefaultModel(m.id))
+      toast.success(t("{model} is now the default.", { model: modelLabel(m) }))
+    } catch (err) {
+      toast.error((err as Error).message)
+    } finally {
+      setBusy("")
+    }
+  }
+
+  return (
+    <Section id="model" title={t("AI model")}>
+      <div className="grid gap-2">
+        {model.models.length > 0 && (
+          <ul>
+            {model.models.map((m) => {
+              const isDefault = model.default === m.id
+              return (
+                <li key={m.id} className={cn("flex min-h-12 items-center gap-3 border-b border-rule py-1.5 pl-1.5", editing !== "new" && editing?.id === m.id && "bg-wash")}>
+                  <span className="grid min-w-0 flex-1">
+                    <span className="truncate text-[14px] font-medium">{modelLabel(m)}</span>
+                    <span className="truncate text-[12px] text-ink-2">
+                      {[t(PRESETS[m.preset]?.label ?? m.preset), m.model, m.has_key ? t("key saved") : ""].filter(Boolean).join(" · ")}
+                    </span>
+                  </span>
+                  {isDefault ? (
+                    <span className="w-28 text-center text-[12.5px] font-medium text-good">{t("Default")}</span>
+                  ) : (
+                    <button type="button" className="btn quiet w-28 !h-[30px] justify-center" disabled={!!busy} onClick={() => void makeDefault(m)}>
+                      {busy === m.id ? <Spinner className="size-3.5" /> : t("Make default")}
+                    </button>
+                  )}
+                  <button type="button" className={iconBtn} aria-label={t("Edit")} title={t("Edit")} onClick={() => setEditing(m)}>
+                    <PencilIcon className="size-4" />
+                  </button>
+                  <button
+                    type="button"
+                    className={cn(iconBtn, "hover:text-red")}
+                    aria-label={t("Delete")}
+                    title={t("Delete")}
+                    onClick={() =>
+                      ask({
+                        title: t("Delete {name}?", { name: modelLabel(m) }),
+                        body: isDefault && model.models.length > 1 ? t("Its API key is deleted with it, and the next model becomes the default.") : t("Its API key is deleted with it."),
+                        action: t("Delete"),
+                        run: async () => {
+                          try {
+                            const next = await api.deleteModel(m.id)
+                            setModel(next)
+                            if (editing !== "new" && editing?.id === m.id) setEditing(next.models.length ? null : "new")
+                            else if (!next.models.length) setEditing("new")
+                          } catch (err) {
+                            toast.error((err as Error).message)
+                          }
+                        },
+                      })
+                    }
+                  >
+                    <Trash2Icon className="size-4" />
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+        {editing ? (
+          <ModelForm
+            key={editing === "new" ? "new" : editing.id}
+            saved={editing === "new" ? undefined : editing}
+            onCancel={model.models.length ? () => setEditing(null) : undefined}
+            onSaved={() => setEditing(null)}
+          />
+        ) : (
+          <button type="button" className="btn quiet justify-self-start" disabled={model.models.length >= 20} onClick={() => setEditing("new")}>
+            <PlusIcon /> {t("Add model")}
+          </button>
+        )}
+      </div>
+      {confirmEl}
+    </Section>
+  )
+}
+
+/** A saved model's setup, or a new model's. */
+function ModelForm({ saved, onCancel, onSaved }: { saved?: SavedModel; onCancel?: () => void; onSaved: () => void }) {
+  const { setModel, config } = useApp()
   const presets = Object.entries(PRESETS).filter(([, p]) => !p.devOnly || config.allow_fake)
-  const [preset, setPreset] = useState(model.active || "anthropic")
+  const [preset, setPreset] = useState(saved?.preset ?? "anthropic")
   const p = PRESETS[preset] ?? PRESETS.custom
-  const saved = model.providers[preset]
+  const [label, setLabel] = useState(saved?.name ?? "")
   const [baseURL, setBaseURL] = useState(saved?.base_url ?? p.base_url)
   const [name, setName] = useState(saved?.model ?? p.model)
   // Through OpenRouter: how it picks among the model's providers.
@@ -71,18 +165,18 @@ function ModelSection() {
   const [ignore, setIgnore] = useState((saved?.routing?.ignore ?? []).join(", "))
   const [key, setKey] = useState("")
   const [busy, setBusy] = useState(false)
-  const hasKey = !!model.has_key[preset]
+  const hasKey = !!saved?.has_key
   const openRouter = p.kind === "openai" && baseURL.includes("openrouter.ai")
 
   const choose = (id: string) => {
     setPreset(id)
-    const s = model.providers[id]
+    // Back to the service it was saved with: its saved setup; else the service's own.
+    const s = saved?.preset === id ? saved : undefined
     setBaseURL(s?.base_url ?? PRESETS[id].base_url)
     setName(s?.model ?? PRESETS[id].model)
     setSort(s?.routing?.sort ?? "")
     setOrder((s?.routing?.order ?? []).join(", "))
     setIgnore((s?.routing?.ignore ?? []).join(", "))
-    setKey("")
   }
 
   const save = async (e: FormEvent, removeKey = false) => {
@@ -91,10 +185,16 @@ function ModelSection() {
     try {
       const slugs = (s: string) => s.split(/[,\s]+/).filter(Boolean)
       const routing = openRouter ? { sort, order: slugs(order), ignore: slugs(ignore) } : undefined
-      const next = await api.saveModel(preset, { kind: p.kind, base_url: baseURL.trim(), model: name.trim(), routing }, removeKey ? null : key.trim() ? key.trim() : undefined)
+      const body = { preset, name: label.trim(), kind: p.kind, base_url: baseURL.trim(), model: name.trim(), routing, ...(removeKey ? { api_key: "" } : key.trim() ? { api_key: key.trim() } : {}) }
+      const next = saved ? await api.editModel(saved.id, body) : await api.addModel(body)
       setModel(next)
       setKey("")
-      toast.success(removeKey ? t("Removed the key.") : t("The agent now uses {provider}.", { provider: t(p.label) }))
+      if (removeKey) {
+        toast.success(t("Removed the key."))
+      } else {
+        toast.success(t("Saved {model}.", { model: modelLabel(body) }))
+        onSaved()
+      }
     } catch (err) {
       toast.error((err as Error).message)
     } finally {
@@ -103,37 +203,35 @@ function ModelSection() {
   }
 
   return (
-    <Section
-      id="model"
-      title={t("AI model")}
-    >
-      <form onSubmit={save} className="grid gap-5">
-        <div className="overflow-hidden rounded-[12px] shadow-[inset_0_0_0_1px_var(--rule)]" role="radiogroup" aria-label={t("Provider")}>
-          {presets.map(([id, pr]) => (
-            <button
-              key={id}
-              type="button"
-              role="radio"
-              aria-checked={preset === id}
-              onClick={() => choose(id)}
-              className={cn("flex w-full items-center gap-3 border-b border-rule px-3.5 py-2.5 text-left last:border-b-0 hover:bg-wash", preset === id && "bg-wash")}
-            >
-              <span className={cn("grid size-4 shrink-0 place-items-center rounded-full border", preset === id ? "border-ink" : "border-rule-2")}>
-                {preset === id && <span className="size-2 rounded-full bg-ink" />}
-              </span>
-              <span className="min-w-0 flex-1 truncate text-[14px] font-medium">{t(pr.label)}</span>
-              <span className="hidden text-[12.5px] text-muted-foreground sm:inline">
-                {pr.kind === "anthropic" ? "Anthropic API" : pr.kind === "fake" ? t("offline") : t("OpenAI-compatible")}
-              </span>
-              <span className={cn("w-20 text-right text-[12.5px]", model.active === id ? "font-medium text-good" : "text-muted-foreground")}>
-                {model.active === id ? t("in use") : model.has_key[id] ? t("key saved") : ""}
-              </span>
-            </button>
-          ))}
-        </div>
-        {p.note && <p className="-mt-2 text-[13px] text-ink-2">{t(p.note)}</p>}
+    <form onSubmit={save} className="mt-2 grid gap-5 rounded-[12px] p-3.5 shadow-[inset_0_0_0_1px_var(--rule-2)] sm:p-4">
+      <p className="text-[13.5px] font-semibold">{saved ? t("Edit {name}", { name: modelLabel(saved) }) : t("New model")}</p>
+      <div className="overflow-hidden rounded-[12px] shadow-[inset_0_0_0_1px_var(--rule)]" role="radiogroup" aria-label={t("Provider")}>
+        {presets.map(([id, pr]) => (
+          <button
+            key={id}
+            type="button"
+            role="radio"
+            aria-checked={preset === id}
+            onClick={() => choose(id)}
+            className={cn("flex w-full items-center gap-3 border-b border-rule px-3.5 py-2.5 text-left last:border-b-0 hover:bg-wash", preset === id && "bg-wash")}
+          >
+            <span className={cn("grid size-4 shrink-0 place-items-center rounded-full border", preset === id ? "border-ink" : "border-rule-2")}>
+              {preset === id && <span className="size-2 rounded-full bg-ink" />}
+            </span>
+            <span className="min-w-0 flex-1 truncate text-[14px] font-medium">{t(pr.label)}</span>
+            <span className="hidden text-[12.5px] text-muted-foreground sm:inline">
+              {pr.kind === "anthropic" ? "Anthropic API" : pr.kind === "fake" ? t("offline") : t("OpenAI-compatible")}
+            </span>
+          </button>
+        ))}
+      </div>
+      {p.note && <p className="-mt-2 text-[13px] text-ink-2">{t(p.note)}</p>}
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label={t("Name")} htmlFor="model-label">
+          <input id="model-label" className="field" value={label} onChange={(e) => setLabel(e.target.value)} placeholder={modelLabel({ name: "", preset, model: name.trim() })} maxLength={60} />
+        </Field>
         {p.kind !== "fake" && (
-          <div className="grid gap-4 sm:grid-cols-2">
+          <>
             <Field label={t("Model")} htmlFor="model-name">
               <input id="model-name" className="field" list="model-list" value={name} onChange={(e) => setName(e.target.value)} placeholder={t("Model name")} required={p.kind === "openai"} />
               <datalist id="model-list">
@@ -179,15 +277,20 @@ function ModelSection() {
                 </div>
               </Field>
             </div>
-          </div>
+          </>
         )}
-        <div>
-          <button type="submit" className="btn" disabled={busy}>
-            {busy && <Spinner className="size-3.5" />} {model.active === preset ? t("Save") : t("Use {provider}", { provider: t(p.label) })}
+      </div>
+      <div className="flex gap-2">
+        <button type="submit" className="btn" disabled={busy}>
+          {busy && <Spinner className="size-3.5" />} {t("Save")}
+        </button>
+        {onCancel && (
+          <button type="button" className="btn quiet" onClick={onCancel} disabled={busy}>
+            {t("Cancel")}
           </button>
-        </div>
-      </form>
-    </Section>
+        )}
+      </div>
+    </form>
   )
 }
 
