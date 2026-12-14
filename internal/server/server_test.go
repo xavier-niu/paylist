@@ -1031,6 +1031,10 @@ func TestAgentTurnModel(t *testing.T) {
 	if code := status(t, e.do(t, c, "POST", "/api/agent/chat", map[string]any{"chat_id": chat, "model": "nope", "message": "x"})); code != 404 {
 		t.Errorf("a model not saved: %d", code)
 	}
+	stranger := e.signIn(t, "stranger@example.com")
+	if code := status(t, e.do(t, stranger, "POST", "/api/agent/chat", map[string]any{"model": id, "message": "x"})); code != 404 {
+		t.Errorf("another user's model: %d", code)
+	}
 	status(t, e.do(t, c, "DELETE", "/api/me/models/"+id, nil))
 	before = hits.Load()
 	readEvents(t, e.do(t, c, "POST", "/api/agent/chat", map[string]any{"chat_id": chat, "message": "and now"}))
