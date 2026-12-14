@@ -361,6 +361,39 @@ var migrations = []string{
 	`ALTER TABLE agent_chats ADD COLUMN share_id TEXT;
 	ALTER TABLE agent_chats ADD COLUMN share_ledger INTEGER REFERENCES ledgers(id) ON DELETE SET NULL;
 	CREATE UNIQUE INDEX agent_chats_share ON agent_chats(share_id) WHERE share_id IS NOT NULL;`,
+	// What's kept to bring back, keyed by ledger as well as id: SQLite gives a
+	// deleted entry's (or renewal's) id to the next one made, perhaps in
+	// another ledger, whose own delete then took the place of what was kept.
+	`CREATE TABLE deleted_entries_by_ledger (
+		id         INTEGER NOT NULL,
+		ledger_id  INTEGER NOT NULL REFERENCES ledgers(id) ON DELETE CASCADE,
+		entry      TEXT NOT NULL,
+		events     TEXT NOT NULL DEFAULT '[]',
+		renewal_id INTEGER,
+		reason     TEXT NOT NULL,
+		user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+		via        TEXT NOT NULL DEFAULT '',
+		deleted_at TEXT NOT NULL,
+		renewal    TEXT NOT NULL DEFAULT '',
+		PRIMARY KEY (ledger_id, id)
+	);
+	INSERT INTO deleted_entries_by_ledger (id, ledger_id, entry, events, renewal_id, reason, user_id, via, deleted_at, renewal)
+		SELECT id, ledger_id, entry, events, renewal_id, reason, user_id, via, deleted_at, renewal FROM deleted_entries;
+	DROP TABLE deleted_entries;
+	ALTER TABLE deleted_entries_by_ledger RENAME TO deleted_entries;
+	CREATE INDEX deleted_entries_at ON deleted_entries(deleted_at);
+	CREATE TABLE deleted_renewals_by_ledger (
+		id              INTEGER NOT NULL,
+		ledger_id       INTEGER NOT NULL REFERENCES ledgers(id) ON DELETE CASCADE,
+		subscription_id INTEGER NOT NULL,
+		renewal         TEXT NOT NULL,
+		deleted_at      TEXT NOT NULL,
+		PRIMARY KEY (ledger_id, id)
+	);
+	INSERT INTO deleted_renewals_by_ledger (id, ledger_id, subscription_id, renewal, deleted_at)
+		SELECT id, ledger_id, subscription_id, renewal, deleted_at FROM deleted_renewals;
+	DROP TABLE deleted_renewals;
+	ALTER TABLE deleted_renewals_by_ledger RENAME TO deleted_renewals;`,
 }
 
 func (s *Store) migrate(ctx context.Context) error {

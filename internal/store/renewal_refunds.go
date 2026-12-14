@@ -176,7 +176,7 @@ func (s *Store) RestoreRenewal(ctx context.Context, ledgerID, subscriptionID, id
 	if n, _ := res.RowsAffected(); n == 0 {
 		return nil, errors.New("this renewal can't be brought back: its place has been taken")
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM deleted_renewals WHERE id = ?`, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM deleted_renewals WHERE ledger_id = ? AND id = ?`, ledgerID, id); err != nil {
 		return nil, err
 	}
 	out, err := s.getLedgerRenewal(ctx, tx, ledgerID, subscriptionID, id)

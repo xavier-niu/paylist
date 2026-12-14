@@ -774,10 +774,10 @@ func (s *Store) UndoRenewal(ctx context.Context, ledgerID, id, only int64, today
 		}
 	}
 	// Its extra costs go with it, and their entries.
-	if _, err := tx.ExecContext(ctx, `DELETE FROM entries WHERE ledger_id = ? AND id IN (SELECT entry_id FROM subscription_renewals WHERE extra_of = ?)`, ledgerID, rn.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM entries WHERE ledger_id = ? AND id IN (SELECT entry_id FROM subscription_renewals WHERE subscription_id = ? AND extra_of = ?)`, ledgerID, id, rn.ID); err != nil {
 		return nil, nil, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM subscription_renewals WHERE id = ? OR extra_of = ?`, rn.ID, rn.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM subscription_renewals WHERE subscription_id = ? AND (id = ? OR extra_of = ?)`, id, rn.ID, rn.ID); err != nil {
 		return nil, nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE subscriptions SET next_date = ?, anchor = ?, amount = ?, updated_at = ? WHERE id = ?`,

@@ -324,7 +324,7 @@ func (s *Store) RestoreEntries(ctx context.Context, ledgerID int64, ids []int64)
 				return nil, err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM deleted_entries WHERE id = ?`, id); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM deleted_entries WHERE ledger_id = ? AND id = ?`, ledgerID, id); err != nil {
 			return nil, err
 		}
 		back = append(back, eid)
