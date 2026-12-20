@@ -655,9 +655,10 @@ func TestMCPNotifications(t *testing.T) {
 	}
 }
 
-// Reminders of renewals go on the days something renews in so many days, or
-// that day, with those still to confirm; not on the others, and not for
-// someone who turned subscriptions off.
+// Reminders of renewals go every day from so many days before a renewal to
+// its day, with those still to confirm; not for one renewed early or
+// cancelled, not on days nothing renews soon, and not for someone who turned
+// subscriptions off.
 func TestRenewalReminders(t *testing.T) {
 	e := newEnv(t)
 	s := New(Options{Store: e.st, AllowPrivateURLs: allowPrivate})
@@ -668,46 +669,72 @@ func TestRenewalReminders(t *testing.T) {
 	ch, _ := e.st.AddChannel(t.Context(), u.ID, store.ChannelInput{Kind: str("slack"), URL: &h.URL})
 
 	day1 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	add := func(name, next string, inLedger bool, amount float64) {
-		if _, err := e.st.CreateSubscription(t.Context(), lid, store.SubscriptionInput{Name: &name, Amount: &amount, NextDate: &next, InLedger: &inLedger}, day1); err != nil {
+	add := func(name, next string, inLedger bool, amount float64) int64 {
+		sb, err := e.st.CreateSubscription(t.Context(), lid, store.SubscriptionInput{Name: &name, Amount: &amount, NextDate: &next, InLedger: &inLedger}, day1)
+		if err != nil {
 			t.Fatal(err)
 		}
+		return sb.ID
 	}
-	add("Netflix", "2026-12-03", true, 68)
+	netflix := add("Netflix", "2026-12-03", true, 68)
+	spotify := add("Spotify", "2026-12-04", true, 15)
 	add("iCloud", "2026-12-01", false, 21)
 	add("Gym", "2026-11-20", true, 200)
-	set := store.Reports{Renewals: true, RenewalDays: 2, Time: "09:00", TZ: "UTC", Language: "en", Channels: []int64{ch.ID}}
+	add("Hulu", "2026-12-10", true, 30)
+	set := store.Reports{Renewals: true, RenewalDays: 3, Time: "09:00", TZ: "UTC", Language: "en", Channels: []int64{ch.ID}}
 	if _, err := s.saveReports(t.Context(), lid, u.ID, set, day1.Add(-time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	// Dec 1: Netflix in 2 days, iCloud today, Gym still to confirm.
-	s.sendDueReports(t.Context(), day1)
-	s.sendDueReports(t.Context(), day1.Add(time.Minute))
-	got := h.bodies()
-	if len(got) != 1 {
-		t.Fatalf("sent %d on Dec 1", len(got))
+	sent := func(on time.Time, want string) {
+		t.Helper()
+		before := len(h.bodies())
+		s.sendDueReports(t.Context(), on)
+		s.sendDueReports(t.Context(), on.Add(time.Minute))
+		got := h.bodies()[before:]
+		if want == "" {
+			if len(got) != 0 {
+				t.Errorf("sent on %s: %s", on.Format("Jan 2"), got)
+			}
+			return
+		}
+		if len(got) != 1 {
+			t.Fatalf("sent %d on %s", len(got), on.Format("Jan 2"))
+		}
+		var body struct {
+			Text string `json:"text"`
+		}
+		json.Unmarshal([]byte(got[0]), &body)
+		if !strings.HasPrefix(body.Text, "🔔 Paylist Renewals · Personal\n\n"+want) {
+			t.Errorf("reminder on %s:\n%s\nwant:\n%s", on.Format("Jan 2"), body.Text, want)
+		}
 	}
-	want := "🔔 Paylist Renewals · Personal\n\nRenewing in 2 days (Thu, Dec 3)\n  Netflix ¥68.00\n\nRenewing today\n  iCloud ¥21.00 · from a balance\n\nStill to confirm\n  Gym ¥200.00 · since Nov 20"
-	var body struct {
-		Text string `json:"text"`
+	// Dec 1: iCloud today, Netflix in 2 days, Spotify in 3, Gym still to
+	// confirm; Hulu is too far off.
+	sent(day1, "Renewing today\n  iCloud ¥21.00 · from a balance\n\n"+
+		"Renewing in 2 days (Thu, Dec 3)\n  Netflix ¥68.00\n\n"+
+		"Renewing in 3 days (Fri, Dec 4)\n  Spotify ¥15.00\n\n"+
+		"Still to confirm\n  Gym ¥200.00 · since Nov 20")
+	// Dec 2: again, a day nearer.
+	sent(day1.AddDate(0, 0, 1), "Renewing tomorrow (Thu, Dec 3)\n  Netflix ¥68.00\n\n"+
+		"Renewing in 2 days (Fri, Dec 4)\n  Spotify ¥15.00\n\n"+
+		"Still to confirm\n")
+	// Then Spotify is renewed early and Netflix cancelled: on Dec 3 nothing
+	// renews soon, though some are still to confirm.
+	if _, _, err := e.st.Renew(t.Context(), lid, spotify, store.RenewInput{}, day1.AddDate(0, 0, 1)); err != nil {
+		t.Fatal(err)
 	}
-	json.Unmarshal([]byte(got[0]), &body)
-	if !strings.HasPrefix(body.Text, want) {
-		t.Errorf("reminder:\n%s\nwant:\n%s", body.Text, want)
+	if _, err := e.st.UpdateSubscription(t.Context(), lid, netflix, store.SubscriptionInput{EndedOn: str("2026-12-02")}, day1.AddDate(0, 0, 1)); err != nil {
+		t.Fatal(err)
 	}
-	// Dec 2: nothing renews on the 4th, nor on the 2nd: nothing sent, though some are still to confirm.
-	s.sendDueReports(t.Context(), day1.AddDate(0, 0, 1))
-	if n := len(h.bodies()); n != 1 {
-		t.Errorf("sent on a day nothing renews: %d", n)
-	}
-	// Dec 3: Netflix today; but the ledger has subscriptions off.
+	sent(day1.AddDate(0, 0, 2), "")
+	// Dec 6: nothing within 3 days; Dec 7: Hulu in 3.
+	sent(day1.AddDate(0, 0, 5), "")
+	sent(day1.AddDate(0, 0, 6), "Renewing in 3 days (Thu, Dec 10)\n  Hulu ¥30.00\n\nStill to confirm\n")
+	// Dec 8: Hulu in 2; but the ledger has subscriptions off.
 	if err := e.st.SetLedgerSubscriptions(t.Context(), lid, true); err != nil {
 		t.Fatal(err)
 	}
-	s.sendDueReports(t.Context(), day1.AddDate(0, 0, 2))
-	if n := len(h.bodies()); n != 1 {
-		t.Errorf("sent with subscriptions off: %d", n)
-	}
+	sent(day1.AddDate(0, 0, 7), "")
 }
 
 // Why a report has no suggestion, by how the model failed.

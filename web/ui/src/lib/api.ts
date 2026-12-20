@@ -303,7 +303,7 @@ export interface Reports {
   ai: boolean
   ai_ready: boolean
   channels: number[]
-  /** A reminder of the subscriptions renewing renewal_days later (0: that day), on the days some do. */
+  /** A reminder of the subscriptions renewing within renewal_days (0: that day), every day from renewal_days before a renewal to its day. */
   renewals: boolean
   renewal_days: number
 }

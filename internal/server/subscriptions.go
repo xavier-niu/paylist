@@ -655,8 +655,9 @@ type renewalLine struct {
 	InLedger bool    `json:"in_ledger"` // false: paid from a balance
 }
 
-// renewalFigures are what a reminder is about: what renews in Days days
-// (Soon), today (Today), and what is still to confirm from before (Waiting).
+// renewalFigures are what a reminder is about: what renews in the next Days
+// days (Soon, soonest first), today (Today), and what is still to confirm
+// from before (Waiting).
 type renewalFigures struct {
 	Days    int           `json:"days"`
 	Soon    []renewalLine `json:"soon"`
@@ -665,8 +666,9 @@ type renewalFigures struct {
 }
 
 // renewalReminder is a ledger's reminder of renewals on the day today is,
-// days ahead; whether there's anything new to remind of (something renews
-// in days, or today) comes with it.
+// of those within days ahead: it comes every day from days before a renewal
+// to its day. Whether there's anything to remind of (something renews
+// within days, or today) comes with it.
 func (s *Server) renewalReminder(ctx context.Context, l *store.Ledger, lang string, days int, today time.Time) (*report, bool, error) {
 	subs, err := s.opts.Store.ListSubscriptions(ctx, l.ID, today)
 	if err != nil {
@@ -682,12 +684,13 @@ func (s *Server) renewalReminder(ctx context.Context, l *store.Ledger, lang stri
 		switch {
 		case sb.NextDate == todayS:
 			f.Today = append(f.Today, line)
-		case days > 0 && sb.NextDate == soonS:
+		case sb.NextDate > todayS && sb.NextDate <= soonS:
 			f.Soon = append(f.Soon, line)
 		case sb.NextDate < todayS:
 			f.Waiting = append(f.Waiting, line)
 		}
 	}
+	slices.SortStableFunc(f.Soon, func(a, b renewalLine) int { return strings.Compare(a.Date, b.Date) })
 	rep := &report{Period: store.ReportRenewals, Ledger: l.Name, From: todayS, To: soonS, Renewals: f}
 	rep.Title = "🔔 " + tr(lang, "Paylist Renewals", "Paylist 续订提醒") + " · " + l.Name
 	rep.Text = writeRenewals(f, lang, today)
@@ -718,17 +721,25 @@ func writeRenewals(f *renewalFigures, lang string, today time.Time) string {
 		return strings.Join(lines, "\n")
 	}
 	var parts []string
-	if len(f.Soon) > 0 {
-		d := today.AddDate(0, 0, f.Days)
-		in := tr(lang, fmt.Sprintf("in %d days", f.Days), fmt.Sprintf("%d 天后", f.Days))
-		if f.Days == 1 {
+	if len(f.Today) > 0 {
+		parts = append(parts, section(tr(lang, "Renewing today", "今天续订"), f.Today, false))
+	}
+	// Then what renews soon, a section for each day, soonest first.
+	from, _ := store.ParseDate(day(today))
+	for i := 0; i < len(f.Soon); {
+		j := i + 1
+		for j < len(f.Soon) && f.Soon[j].Date == f.Soon[i].Date {
+			j++
+		}
+		d, _ := store.ParseDate(f.Soon[i].Date)
+		n := int(math.Round(d.Sub(from).Hours() / 24))
+		in := tr(lang, fmt.Sprintf("in %d days", n), fmt.Sprintf("%d 天后", n))
+		if n == 1 {
 			in = tr(lang, "tomorrow", "明天")
 		}
 		parts = append(parts, section(tr(lang, "Renewing "+in+" ("+d.Format("Mon, Jan 2")+")",
-			fmt.Sprintf("%s续订（%d月%d日 %s）", in, d.Month(), d.Day(), zhWeekdays[d.Weekday()])), f.Soon, false))
-	}
-	if len(f.Today) > 0 {
-		parts = append(parts, section(tr(lang, "Renewing today", "今天续订"), f.Today, false))
+			fmt.Sprintf("%s续订（%d月%d日 %s）", in, d.Month(), d.Day(), zhWeekdays[d.Weekday()])), f.Soon[i:j], false))
+		i = j
 	}
 	if len(f.Waiting) > 0 {
 		parts = append(parts, section(tr(lang, "Still to confirm", "待确认"), f.Waiting, true))

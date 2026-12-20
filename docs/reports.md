@@ -32,7 +32,7 @@ In each ledger's **Ledger settings**, yours to choose, on a shared ledger too:
 
 Each at the time and in the language you pick, to the channels you pick. **Send now** sends one at once. With a slow AI model, writing the suggestion can take minutes: the page waits, the answer kept alive meanwhile so a proxy doesn't close it, and the report goes out even if the page is closed.
 
-**Renewals** reminds you of subscriptions renewing in 3 days (or on the day, or 1, 2 or 7 days ahead), with those still waiting to be confirmed. It's set in Ledger settings → Subscriptions.
+**Renewals** reminds you every day of subscriptions renewing within 3 days (or 1, 2 or 7 days, or only on the day), with those still waiting to be confirmed; one renewed early or cancelled drops out. It's set in Ledger settings → Subscriptions.
 
 ## AI suggestion
 

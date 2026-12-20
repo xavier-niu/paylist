@@ -79,7 +79,7 @@ A month's renewals, as Spending lists a month's entries (‹ › or the month's 
 
 ## Reminders and turning them off
 
-- In **Ledger settings → Subscriptions**, turn on *Send a notification for subscriptions renewing* to be sent, through your channels, what renews in 3 days (or on the day, or 1, 2 or 7 days ahead), and what's still to confirm.
+- In **Ledger settings → Subscriptions**, turn on *Send a notification for subscriptions renewing* to be sent, through your channels, every day from 3 days before a renewal until its day (or 1, 2 or 7 days before, or only on the day), what renews by then and what's still to confirm. Once a subscription is renewed early or cancelled, it stops coming up.
 - A ledger's owner turns subscriptions off there, for everyone who has that ledger: its page and reminders go away and the agent tools refuse it. What it had is kept for when they're turned on again.
 
 ## How it's stored

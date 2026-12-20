@@ -473,14 +473,14 @@ type mcpReportsIn struct {
 	Language    string   `json:"language,omitempty" jsonschema:"set: the language they're written in, en or zh; preview or send: this time only"`
 	AI          *bool    `json:"ai,omitempty" jsonschema:"set: whether the user's AI model adds a suggestion to each report; turning it on needs a model chosen in Paylist's Settings (ai_ready)"`
 	Channels    *[]int64 `json:"channels,omitempty" jsonschema:"set: the ids of the user's channels to send them to (the channels tool lists them); unchanged when left out"`
-	Renewals    *bool    `json:"renewals,omitempty" jsonschema:"set: send a reminder of the subscriptions renewing soon (and those still to confirm) on the days some renew, or stop it"`
-	RenewalDays *int     `json:"renewal_days,omitempty" jsonschema:"set: how many days before a renewal the reminder comes, 0 (on the day) to 30; renewals due that day come in it too"`
+	Renewals    *bool    `json:"renewals,omitempty" jsonschema:"set: send a reminder of the subscriptions renewing soon (and those still to confirm) every day from renewal_days before a renewal to its day, or stop it; one renewed early or cancelled drops out"`
+	RenewalDays *int     `json:"renewal_days,omitempty" jsonschema:"set: how many days before a renewal the reminders start, coming every day until it, 0 (on the day only) to 30; renewals due that day come in them too"`
 	Period      string   `json:"period,omitempty" jsonschema:"preview or send: daily (the default), weekly, monthly or renewals"`
 }
 
 type mcpReportsOut struct {
 	Ledger  string          `json:"ledger"`
-	Reports store.Reports   `json:"reports" jsonschema:"which reports the user gets of the ledger, at what time (HH:MM) in which time zone (empty: the server's), in which language (empty: the account's), with a suggestion by their AI model or not (only when ai_ready: they have one), on which channels; and whether reminders of renewals come, renewal_days before"`
+	Reports store.Reports   `json:"reports" jsonschema:"which reports the user gets of the ledger, at what time (HH:MM) in which time zone (empty: the server's), in which language (empty: the account's), with a suggestion by their AI model or not (only when ai_ready: they have one), on which channels; and whether reminders of renewals come, every day from renewal_days before"`
 	Report  *report         `json:"report,omitempty" jsonschema:"preview or send: the report: its title, its text (the note, and the AI suggestion when there is one) and its figures; suggestion_error, when the AI model failed to write the suggestion (the provider down after a few tries, the key turned down…), says why, as the text does"`
 	Sent    []store.Channel `json:"sent_to,omitempty" jsonschema:"send: the channels it went to, each saying why if it failed"`
 }
@@ -1319,7 +1319,7 @@ func (s *Server) newMCPServer(caller mcpCallerFunc, via string, pinned bool) *mc
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: "ledger_reports",
 		Description: "The reports the user gets of a ledger, on channels of theirs (the channels tool): daily (the day before), weekly (the week before, " +
-			"sent on Mondays) and monthly (the month before, sent on the 1st), at the time of day set; and renewals, a reminder of the subscriptions renewing renewal_days later, on the days some do, with those renewing that day and those still to confirm. A report is a brief note on how the period compares " +
+			"sent on Mondays) and monthly (the month before, sent on the 1st), at the time of day set; and renewals, a reminder of the subscriptions renewing within renewal_days, sent every day from renewal_days before a renewal to its day (not for one renewed early or cancelled), with those renewing that day and those still to confirm. A report is a brief note on how the period compares " +
 			"with the usual and which types rose or fell most; with ai on, the user's AI model, after looking into the ledger with the tools that read it, adds a short paragraph on what was unusual and what is behind it, with a suggestion or two to keep the next period at or below its usual, and a link to ask the agent more. " +
 			"get shows the settings; set changes them; preview shows a report as it would be sent today; send sends it now.",
 		Annotations: &mcp.ToolAnnotations{Title: "A ledger's reports", DestructiveHint: &no, OpenWorldHint: &yes},

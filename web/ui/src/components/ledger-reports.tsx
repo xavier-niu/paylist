@@ -121,7 +121,7 @@ export function LedgerReports({ ledger }: { ledger: Ledger }) {
             </label>
           </li>
           {subsOn && (
-            // Your reminder of what's renewing: on the days some do, so many days ahead.
+            // Your reminder of what's renewing: every day from so many days before a renewal to its day.
             <li className={row}>
               <Switch id="report-renewals" checked={!!reports?.renewals} disabled={!reports} onCheckedChange={(on) => void save({ renewals: on })} />
               <label htmlFor="report-renewals" className="min-w-0 flex-1 text-[14px]">
@@ -135,7 +135,7 @@ export function LedgerReports({ ledger }: { ledger: Ledger }) {
                 onChange={(e) => void save({ renewal_days: Number(e.target.value) })}
               >
                 {[...new Set([0, 1, 2, 3, 7, reports?.renewal_days ?? 3])].sort((a, b) => a - b).map((d) => (
-                  <option key={d} value={d}>{d === 0 ? t("today") : tn(d, "in {n} day", "in {n} days")}</option>
+                  <option key={d} value={d}>{d === 0 ? t("today") : tn(d, "within {n} day", "within {n} days")}</option>
                 ))}
               </select>
               <button type="button" className={iconBtn} disabled={none || sending !== null} aria-label={t("Send now")} title={t("Send now")} onClick={() => void send("renewals")}>

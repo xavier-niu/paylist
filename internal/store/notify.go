@@ -302,8 +302,9 @@ type Reports struct {
 	Language string  `json:"language"` // en or zh; "" for the account's
 	AI       bool    `json:"ai"`       // the user's AI model adds a suggestion, when they have one
 	Channels []int64 `json:"channels"`
-	// Renewals sends a reminder of the subscriptions renewing in RenewalDays
-	// (0: on the day), with those still to confirm, on the days there are some.
+	// Renewals sends a reminder of the subscriptions renewing within
+	// RenewalDays (0: on the day), with those still to confirm, every day
+	// from RenewalDays before a renewal to its day.
 	Renewals    bool `json:"renewals"`
 	RenewalDays int  `json:"renewal_days"`
 	// AIReady says whether the user has an AI model to suggest (filled in by
