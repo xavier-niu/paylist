@@ -760,25 +760,38 @@ export function shiftMonth(month: string, by: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
 }
 
+const dateFormats = new Map<string, Intl.DateTimeFormat>()
+/** toLocaleDateString, keeping its formatters: making one is slow, and a page shows hundreds of dates. */
+function formatDate(d: Date, opts: Intl.DateTimeFormatOptions): string {
+  if (Number.isNaN(d.getTime())) return d.toLocaleDateString() // "Invalid Date", where format() throws
+  const key = locale() + JSON.stringify(opts)
+  let f = dateFormats.get(key)
+  if (!f) dateFormats.set(key, (f = new Intl.DateTimeFormat(locale(), opts)))
+  return f.format(d)
+}
+
 export function monthLabel(month: string, style: "long" | "short" = "long"): string {
   const [y, m] = month.split("-").map(Number)
-  return new Date(y, m - 1, 1).toLocaleDateString(locale(), style === "long" ? { year: "numeric", month: "long" } : { month: "short" })
+  return formatDate(new Date(y, m - 1, 1), style === "long" ? { year: "numeric", month: "long" } : { month: "short" })
 }
 
 /** The month's name alone: "November", or "11月". */
 export function monthName(month: string): string {
   const [y, m] = month.split("-").map(Number)
-  return new Date(y, m - 1, 1).toLocaleDateString(locale(), { month: lang() === "zh" ? "short" : "long" })
+  return formatDate(new Date(y, m - 1, 1), { month: lang() === "zh" ? "short" : "long" })
 }
 
 /** A date as "Nov 24, 2026" or "2026年11月24日"; pass options for another shape. */
 export function dateLabel(date: string, opts: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: "numeric" }): string {
-  return new Date(date + "T00:00").toLocaleDateString(locale(), opts)
+  return formatDate(new Date(date + "T00:00"), opts)
 }
 
+const plainFormats = new Map<string, Intl.NumberFormat>()
 /** An amount without the currency: 1,234.50. */
 export function plainAmount(n: number): string {
-  return n.toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  let f = plainFormats.get(locale())
+  if (!f) plainFormats.set(locale(), (f = new Intl.NumberFormat(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })))
+  return f.format(n)
 }
 
 const fmtCache = new Map<string, Intl.NumberFormat>()
