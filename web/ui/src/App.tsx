@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react"
 import { BotIcon, CheckIcon, ChevronsUpDownIcon, LayoutDashboardIcon, LogOutIcon, PlusIcon, RepeatIcon, UsersIcon, MenuIcon, NotebookTextIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, SettingsIcon, type LucideIcon } from "lucide-react"
 import { toast } from "sonner"
 
@@ -108,13 +108,7 @@ export function App() {
   const [dueSubs, setDueSubs] = useState<Subscription[]>([])
   const [allMonths, setAllMonths] = useState(false)
   const [allTypes, setAllTypes] = useState(false)
-  const [form, setForm] = useState<{ open: boolean; entry?: Entry | null }>({ open: false })
-  const [refunding, setRefunding] = useState(false)
-  const [refundOf, setRefundOf] = useState<Entry | null>(null)
-  // A renewal paid from a balance being refunded.
-  const [balanceRefund, setBalanceRefund] = useState<LedgerRenewal | null>(null)
-  // A subscription renewal's refund: whether refund and cancel starts picked, rather than refund only.
-  const [refundCancels, setRefundCancels] = useState(false)
+  const forms = useRef<EntryFormsHandle>(null)
 
   useEffect(() => {
     // A new page closes the phone menu, whatever led there.
@@ -180,12 +174,8 @@ export function App() {
       e.preventDefault()
       // Both open over Spending, where what they change shows up.
       if (readRoute().route !== "spending") location.hash = "#/spending"
-      if (key === "n") setForm({ open: true })
-      else {
-        // R: a refund of nothing in particular.
-        setRefundOf(null)
-        setRefunding(true)
-      }
+      if (key === "n") forms.current?.edit()
+      else forms.current?.refund() // of nothing in particular
     }
     window.addEventListener("keydown", on)
     return () => window.removeEventListener("keydown", on)
@@ -317,17 +307,10 @@ export function App() {
     reloadOptions,
     tableVersion,
     bumpTable: () => setTableVersion((v) => v + 1),
-    quickAdd: () => setForm({ open: true }),
-    editEntry: (entry) => setForm({ open: true, entry }),
-    refund: (of, cancel) => {
-      setRefundCancels(!!cancel)
-      setRefundOf(of ?? null)
-      setRefunding(true)
-    },
-    refundBalance: (r, cancel) => {
-      setRefundCancels(!!cancel)
-      setBalanceRefund(r)
-    },
+    quickAdd: () => forms.current?.edit(),
+    editEntry: (entry) => forms.current?.edit(entry),
+    refund: (of, cancel) => forms.current?.refund(of, cancel),
+    refundBalance: (r, cancel) => forms.current?.refundBalance(r, cancel),
   }
 
   const signOut = async () => {
@@ -542,13 +525,56 @@ export function App() {
           </main>
         </div>
       </div>
-      <EntryDialog open={form.open} entry={form.entry} onOpenChange={(open) => setForm((f) => ({ ...f, open }))} />
-      <EntryDialog refund of={refundOf} cancel={refundCancels} open={refunding} onOpenChange={setRefunding} />
-      <BalanceRefundDialog renewal={balanceRefund} cancel={refundCancels} onClose={() => setBalanceRefund(null)} />
+      <EntryForms ref={forms} />
       <LedgerSettingsDialog id={ledgerSettings} onClose={closeLedgerSettings} />
       <NewLedgerDialog open={newLedger} onOpenChange={setNewLedger} currency={ledger.currency} onCreated={(l) => void reloadLedgers(l.id)} />
       <Toaster position="bottom-center" />
     </AppContext.Provider>
+  )
+}
+
+interface EntryFormsHandle {
+  /** Opens an entry's form, or a new one's. */
+  edit: (entry?: Entry) => void
+  refund: (of?: Entry, cancel?: boolean) => void
+  refundBalance: (r: LedgerRenewal, cancel?: boolean) => void
+}
+
+/**
+ * The forms over every page: an entry's, a refund's and a balance's refund.
+ * What's open is kept here rather than in App, which would draw the whole
+ * page again, every row of it, before a form could open or close.
+ */
+function EntryForms({ ref }: { ref: Ref<EntryFormsHandle> }) {
+  const [form, setForm] = useState<{ open: boolean; entry?: Entry | null }>({ open: false })
+  const [refunding, setRefunding] = useState(false)
+  const [refundOf, setRefundOf] = useState<Entry | null>(null)
+  // A renewal paid from a balance being refunded.
+  const [balanceRefund, setBalanceRefund] = useState<LedgerRenewal | null>(null)
+  // A subscription renewal's refund: whether refund and cancel starts picked, rather than refund only.
+  const [refundCancels, setRefundCancels] = useState(false)
+  useImperativeHandle(
+    ref,
+    () => ({
+      edit: (entry) => setForm({ open: true, entry }),
+      refund: (of, cancel) => {
+        setRefundCancels(!!cancel)
+        setRefundOf(of ?? null)
+        setRefunding(true)
+      },
+      refundBalance: (r, cancel) => {
+        setRefundCancels(!!cancel)
+        setBalanceRefund(r)
+      },
+    }),
+    [],
+  )
+  return (
+    <>
+      <EntryDialog open={form.open} entry={form.entry} onOpenChange={(open) => setForm((f) => ({ ...f, open }))} />
+      <EntryDialog refund of={refundOf} cancel={refundCancels} open={refunding} onOpenChange={setRefunding} />
+      <BalanceRefundDialog renewal={balanceRefund} cancel={refundCancels} onClose={() => setBalanceRefund(null)} />
+    </>
   )
 }
 
