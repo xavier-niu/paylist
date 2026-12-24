@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <!-- The browser tab's icon: black, or white on a dark device. logo.tsx draws the same mark in the page's colors. -->
+  <style>
+    .on { fill: #202020 } .off { fill: #fff } .on-line { stroke: #202020 } .off-line { stroke: #fff }
+    @media (prefers-color-scheme: dark) {
+      .on { fill: #fff } .off { fill: #111 } .on-line { stroke: #fff } .off-line { stroke: #111 }
+    }
+  </style>
+  <rect class="on" x="2" y="2" width="20" height="20" rx="5" />
+  <rect class="off" x="5.5" y="6.6" width="13" height="2.2" rx="1.1" opacity=".32" />
+  <rect class="off" x="5.5" y="10.9" width="9" height="2.2" rx="1.1" opacity=".22" />
+  <rect class="off" x="5.5" y="15.2" width="11" height="2.2" rx="1.1" opacity=".22" />
+  <g transform="translate(12 12) scale(.6) translate(-12 -12)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path class="on-line" stroke-width="4.4" d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
+    <path class="off-line" stroke-width="2.6" d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
+  </g>
+</svg>
