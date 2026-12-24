@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Spinner } from "@/components/ui/spinner"
 import { Toaster } from "@/components/ui/sonner"
-import { api, money, monthLabel, plainAmount, setCurrentLedger, setSignedOutHandler, thisMonth, type Config, type Entry, type GroupTotal, type Ledger, type LedgerRenewal, type ModelSettings, type MonthTotal, type Options, type Subscription, type User } from "@/lib/api"
+import { api, money, monthLabel, plainAmount, setCurrentLedger, setSignedOutHandler, thisMonth, type Config, type Entry, type GroupTotal, type Ledger, type LedgerRenewal, type ModelSettings, type MonthTotal, type Option, type Options, type Subscription, type User } from "@/lib/api"
 import { AppContext, applyTheme, type AppState } from "@/lib/state"
 import { loadPinyin } from "@/lib/search"
 import * as agentRuns from "@/lib/agent-runs"
@@ -212,7 +212,10 @@ export function App() {
   }, [signedIn, tableVersion, ledgerID])
 
   const reloadOptions = useCallback(async () => {
-    setOptions(await api.options())
+    const next = await api.options()
+    // A list that hasn't changed stays the same one, so what shows it (every row's type and card) isn't drawn again.
+    const same = (a: Option[], b: Option[]) => (JSON.stringify(a) === JSON.stringify(b) ? a : b)
+    setOptions((was) => ({ types: same(was.types, next.types), cards: same(was.cards, next.cards) }))
   }, [])
 
   // Agent turns run on when their page is left. When one ends, what it may

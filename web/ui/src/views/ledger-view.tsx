@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
 import { ArrowUpDownIcon, DownloadIcon, EyeIcon, ListFilterIcon, EllipsisIcon, PlusIcon, Trash2Icon, Undo2Icon } from "lucide-react"
 import { toast } from "sonner"
 
@@ -15,7 +15,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Loading, Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { api, compareLabel, currencySymbol, dateLabel, money, monthLabel, monthName, plainAmount, shiftMonth, thisMonth, today, type Entry, type EntryInput, type LedgerOrder, type Stats } from "@/lib/api"
+import { api, compareLabel, currencySymbol, dateLabel, money, monthLabel, monthName, plainAmount, shiftMonth, thisMonth, today, type Entry, type EntryInput, type LedgerOrder, type Option, type Stats } from "@/lib/api"
 import { Money, Original } from "@/lib/money"
 import { lastCard, rememberCard } from "@/lib/options"
 import { optionColor, useApp } from "@/lib/state"
@@ -161,22 +161,27 @@ export function LedgerView({ month, setMonth, typeParam = "" }: { month: string;
     api.stats(month, 2).then(setStats).catch(() => {})
   }, [month])
 
+  // Each load counts: one answering after a later one (another month's, another ledger's) is dropped.
+  const seq = useRef(0)
   const load = useCallback(async () => {
+    const mine = ++seq.current
     try {
       const res = await api.entries(month)
-      setEntries(res.entries)
+      if (mine === seq.current) setEntries((l) => keepSame(l, res.entries))
     } catch (e) {
+      if (mine !== seq.current) return
       toast.error((e as Error).message)
-      setEntries([])
+      setEntries((l) => l ?? [])
     }
   }, [month])
 
+  // Another month or ledger starts from the placeholder; the same one reloading (an entry added) keeps its rows meanwhile.
+  useEffect(() => setEntries(null), [month, ledger.id])
   useEffect(() => {
-    setEntries(null)
     setSelected(new Set())
     void load()
     loadStats()
-  }, [load, loadStats, tableVersion])
+  }, [load, loadStats, tableVersion, ledger.id])
 
   const shown = useMemo(() => {
     if (!entries) return []
@@ -217,6 +222,19 @@ export function LedgerView({ month, setMonth, typeParam = "" }: { month: string;
       return false
     }
   }
+
+  // The same functions from one render to the next, so the rows that haven't changed aren't drawn again (EntryRow).
+  const latestUpdate = useRef(update)
+  latestUpdate.current = update
+  const updateRow = useCallback((e: Entry, change: EntryInput) => latestUpdate.current(e, change), [])
+  const select = useCallback((id: number, on: boolean) => {
+    setSelected((s) => {
+      const n = new Set(s)
+      if (on) n.add(id)
+      else n.delete(id)
+      return n
+    })
+  }, [])
 
   // Deleted, with Undo: brought back as they were, the table reloaded.
   const remove = (ids: number[]) => {
@@ -492,57 +510,17 @@ export function LedgerView({ month, setMonth, typeParam = "" }: { month: string;
                 </tr>
               ))}
             {canWrite && shown.map((e, i) => (
-              <tr key={e.id} className="row group/row" data-selected={selected.has(e.id)}>
-                <td>
-                  <span className="pick grid place-items-center">
-                    <Checkbox
-                      aria-label={t("Select {name}", { name: e.name })}
-                      checked={selected.has(e.id)}
-                      onCheckedChange={(c) =>
-                        setSelected((s) => {
-                          const n = new Set(s)
-                          if (c) n.add(e.id)
-                          else n.delete(e.id)
-                          return n
-                        })
-                      }
-                    />
-                  </span>
-                </td>
-                <td>
-                  {/* The name, and at its end the history's button. */}
-                  <span className="flex items-center">
-                    <span className="min-w-0 flex-1">
-                      <TextCell label={t("Name")} className="font-medium" value={e.name} onSave={(name) => update(e, { name })} />
-                    </span>
-                    <RenewalMark entry={e} className="mx-1" />
-                    <HistoryButton entry={e} currency={currency} />
-                  </span>
-                </td>
-                <td>
-                  <OptionSelect kind="type" label={t("Type")} value={e.type} options={options.types} onChange={(type) => void update(e, { type })} />
-                </td>
-                <td>
-                  {e.orig_currency ? (
-                    <span className="flex items-center justify-end">
-                      <Original entry={e} />
-                      <AmountCell fit value={e.amount} onSave={(amount) => update(e, { amount })} />
-                    </span>
-                  ) : (
-                    <AmountCell value={e.amount} onSave={(amount) => update(e, { amount })} />
-                  )}
-                </td>
-                <td>
-                  <DateCell
-                    value={e.date}
-                    faded={order.startsWith("date") && i > 0 && shown[i - 1].date === e.date}
-                    onChange={(d) => d !== e.date && void update(e, { date: d })}
-                  />
-                </td>
-                <td>
-                  <OptionSelect kind="card" label={t("Card")} value={e.card} options={options.cards} onChange={(card) => void update(e, { card })} />
-                </td>
-              </tr>
+              <EntryRow
+                key={e.id}
+                entry={e}
+                selected={selected.has(e.id)}
+                faded={order.startsWith("date") && i > 0 && shown[i - 1].date === e.date}
+                types={options.types}
+                cards={options.cards}
+                currency={currency}
+                onSelect={select}
+                onUpdate={updateRow}
+              />
             ))}
             {drafting && entries !== null && (
               <Draft
@@ -635,6 +613,77 @@ export function LedgerView({ month, setMonth, typeParam = "" }: { month: string;
       {confirmEl}
     </div>
   )
+}
+
+/** One entry in the table, each cell changed in place. Drawn again only when what it shows changes: there may be hundreds. */
+const EntryRow = memo(function EntryRow({
+  entry: e,
+  selected,
+  faded,
+  types,
+  cards,
+  currency,
+  onSelect,
+  onUpdate,
+}: {
+  entry: Entry
+  selected: boolean
+  /** The row above has the same date. */
+  faded: boolean
+  types: Option[]
+  cards: Option[]
+  currency: string
+  onSelect: (id: number, on: boolean) => void
+  onUpdate: (e: Entry, change: EntryInput) => Promise<boolean>
+}) {
+  return (
+    <tr className="row group/row" data-selected={selected}>
+      <td>
+        <span className="pick grid place-items-center">
+          <Checkbox aria-label={t("Select {name}", { name: e.name })} checked={selected} onCheckedChange={(c) => onSelect(e.id, !!c)} />
+        </span>
+      </td>
+      <td>
+        {/* The name, and at its end the history's button. */}
+        <span className="flex items-center">
+          <span className="min-w-0 flex-1">
+            <TextCell label={t("Name")} className="font-medium" value={e.name} onSave={(name) => onUpdate(e, { name })} />
+          </span>
+          <RenewalMark entry={e} className="mx-1" />
+          <HistoryButton entry={e} currency={currency} />
+        </span>
+      </td>
+      <td>
+        <OptionSelect kind="type" label={t("Type")} value={e.type} options={types} onChange={(type) => void onUpdate(e, { type })} />
+      </td>
+      <td>
+        {e.orig_currency ? (
+          <span className="flex items-center justify-end">
+            <Original entry={e} />
+            <AmountCell fit value={e.amount} onSave={(amount) => onUpdate(e, { amount })} />
+          </span>
+        ) : (
+          <AmountCell value={e.amount} onSave={(amount) => onUpdate(e, { amount })} />
+        )}
+      </td>
+      <td>
+        <DateCell value={e.date} faded={faded} onChange={(d) => d !== e.date && void onUpdate(e, { date: d })} />
+      </td>
+      <td>
+        <OptionSelect kind="card" label={t("Card")} value={e.card} options={cards} onChange={(card) => void onUpdate(e, { card })} />
+      </td>
+    </tr>
+  )
+})
+
+/** The entries just loaded, with those that haven't changed as the objects they were, so their rows aren't drawn again. */
+function keepSame(was: Entry[] | null, now: Entry[]): Entry[] {
+  if (!was) return now
+  const old = new Map(was.map((e) => [e.id, e]))
+  return now.map((e) => {
+    const o = old.get(e.id)
+    return o && JSON.stringify(o) === JSON.stringify(e) ? o : e
+  })
 }
 
 /** Rows in the table's shape while the month loads: a name, a type, an amount, a date, a card. */
