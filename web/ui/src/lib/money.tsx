@@ -41,10 +41,16 @@ export function Original({ entry, className }: { entry: Pick<Entry, "orig_amount
   )
 }
 
-/** What a sum typed as an amount comes to, at the end of its box: = 36.49 (nothing for a plain number). */
+/**
+ * What a sum typed as an amount comes to, at the end of its box: = 36.49 (nothing for a plain number).
+ * Hidden rather than taken out: the sum is settled as its field loses focus, and a dialog that sees
+ * something removed then takes the focus itself, so Tab wouldn't reach the next field.
+ */
 export function Sum({ text, className }: { text: string; className?: string }) {
-  if (!isFormula(text)) return null
   const n = parseAmount(text)
-  if (!Number.isFinite(n)) return null
-  return <span className={cn("shrink-0 text-[13px] text-muted-foreground tabular-nums", className)} aria-live="polite">= {plainAmount(n)}</span>
+  return (
+    <span hidden={!isFormula(text) || !Number.isFinite(n)} className={cn("shrink-0 text-[13px] text-muted-foreground tabular-nums", className)} aria-live="polite">
+      {`= ${plainAmount(n)}`}
+    </span>
+  )
 }
