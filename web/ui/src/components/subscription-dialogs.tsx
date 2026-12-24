@@ -277,12 +277,12 @@ export function SubscriptionPopup({ sub: opened, view, onClose, onDone }: { sub:
           </div>
         )}
         {/* The side shown, scrolling under the name and the switch when it's taller than the screen. */}
-        <div className="min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain transition-[height] duration-300 ease-[cubic-bezier(.32,.72,0,1)] motion-reduce:transition-none" style={{ height }}>
+        <div className="min-h-0 overflow-x-hidden overflow-y-auto overscroll-contain transition-[height] duration-150 ease-[cubic-bezier(.32,.72,0,1)] motion-reduce:transition-none" style={{ height }}>
           <div ref={inner}>
             <div
               key={shown}
               className={cn(
-                "duration-300 ease-[cubic-bezier(.32,.72,0,1)] motion-reduce:animate-none",
+                "duration-150 ease-[cubic-bezier(.32,.72,0,1)] motion-reduce:animate-none",
                 from && "animate-in fade-in-0",
                 from === "right" && "slide-in-from-right-6",
                 from === "left" && "slide-in-from-left-6",

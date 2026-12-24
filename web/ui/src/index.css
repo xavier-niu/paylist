@@ -171,6 +171,9 @@
 
 .theme-switching, .theme-switching * { transition: none !important; }
 
+/* Notices come and go in sonner's 400ms otherwise. */
+[data-sonner-toast] { transition-duration: .2s !important; }
+
 @layer components {
   .figure { font-variant-numeric: tabular-nums; }
   .tabular { font-variant-numeric: tabular-nums; }
@@ -348,7 +351,7 @@
     animation: sheen 1.8s linear infinite;
   }
   /* A message, or a step, arriving. */
-  .msg-in { animation: msg-in .28s cubic-bezier(.2, .8, .2, 1) both; }
+  .msg-in { animation: msg-in .18s cubic-bezier(.2, .8, .2, 1) both; }
 
   /* ------------------------------------------------------------ loading */
   /* A placeholder in the shape of what's coming, with a light sweeping across it. */
@@ -358,19 +361,19 @@
     animation: shimmer 1.6s ease-in-out infinite;
   }
   /* Loading states appear after a beat, so a quick load doesn't flash them. */
-  .loading-in { animation: loading-in .3s ease-out .15s both; }
+  .loading-in { animation: loading-in .15s ease-out .15s both; }
   /* The mark breathing while the app starts. */
   .breathe { animation: breathe 1.8s ease-in-out infinite; transform-origin: center; }
   /* A chip arriving (a filter, the sort): a fade with a slight lift. */
-  .chip-in { animation: chip-in .2s cubic-bezier(.32,.72,0,1) both; }
-  .badge-pop { animation: badge-pop .28s cubic-bezier(.34,1.56,.64,1) both; }
+  .chip-in { animation: chip-in .15s cubic-bezier(.32,.72,0,1) both; }
+  .badge-pop { animation: badge-pop .2s cubic-bezier(.34,1.56,.64,1) both; }
   /* Content being replaced (another month loading) steps back. */
-  .stale { opacity: .45; pointer-events: none; transition: opacity .2s .1s; }
+  .stale { opacity: .45; pointer-events: none; transition: opacity .15s .1s; }
   /* A row of the entry form's Added list: it opens in, and closes up as it goes. */
-  .row-in { animation: row-in .26s cubic-bezier(.32,.72,0,1) both; }
-  .row-out { animation: row-out .2s cubic-bezier(.32,.72,0,1) both; pointer-events: none; }
+  .row-in { animation: row-in .15s cubic-bezier(.32,.72,0,1) both; }
+  .row-out { animation: row-out .12s cubic-bezier(.32,.72,0,1) both; pointer-events: none; }
   /* Text struck through by a line drawn across it, as it's deleted. */
-  .strike { background: linear-gradient(currentColor, currentColor) no-repeat 0 55% / 0 1px; transition: background-size .3s cubic-bezier(.32,.72,0,1), color .3s; }
+  .strike { background: linear-gradient(currentColor, currentColor) no-repeat 0 55% / 0 1px; transition: background-size .15s cubic-bezier(.32,.72,0,1), color .15s; }
   .struck .strike { background-size: 100% 1px; }
 }
 
@@ -418,7 +421,7 @@
     --tw-exit-translate-y: 100% !important;
     --tw-enter-opacity: 1 !important;
     --tw-exit-opacity: 1 !important;
-    animation-duration: 260ms !important;
+    animation-duration: 200ms !important;
     animation-timing-function: cubic-bezier(.2, .8, .2, 1) !important;
   }
   /* The sheet's handle. */
@@ -454,7 +457,7 @@
     --tw-exit-translate-x: 0 !important;
     --tw-enter-translate-y: -16px !important;
     --tw-exit-translate-y: -16px !important;
-    animation-duration: 220ms !important;
+    animation-duration: 150ms !important;
   }
   [data-slot="popover-content"][data-sheet] [role="listbox"],
   [data-slot="popover-content"][data-sheet] [data-list] { max-height: 70dvh; }

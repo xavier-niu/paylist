@@ -30,7 +30,7 @@ export function RenewalBar({ due, startFolded = false }: { due: Subscription[]; 
           <section
             aria-label={t("Renewals to confirm")}
             className={cn(
-              "pointer-events-auto absolute top-3 right-3 left-3 mx-auto rounded-[14px] border border-blue/25 bg-sheet shadow-[0_10px_30px_rgb(0_0_0/.16)] duration-300 animate-in fade-in-0 slide-in-from-top-2 motion-reduce:animate-none",
+              "pointer-events-auto absolute top-3 right-3 left-3 mx-auto rounded-[14px] border border-blue/25 bg-sheet shadow-[0_10px_30px_rgb(0_0_0/.16)] duration-150 animate-in fade-in-0 slide-in-from-top-2 motion-reduce:animate-none",
               folded ? "w-fit" : "max-w-[560px]",
             )}
           >

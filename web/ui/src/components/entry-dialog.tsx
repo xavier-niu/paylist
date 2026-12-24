@@ -738,7 +738,7 @@ export function EntryDialog({
               <ul className="max-h-[216px] overflow-y-auto">
                 {added.map((e) => (
                   // Two lines, at any width: the name, and under it the type, card and date (left out on a phone: the form's, mostly).
-                  <li key={e.key} className={cn("row-in flex h-12 items-center gap-2.5 overflow-hidden rounded-[8px] px-2 text-[13.5px] transition-colors duration-300 hover:bg-wash max-sm:gap-2", e.deleted && "struck text-muted-foreground", e.leaving && "row-out")}>
+                  <li key={e.key} className={cn("row-in flex h-12 items-center gap-2.5 overflow-hidden rounded-[8px] px-2 text-[13.5px] transition-colors duration-150 hover:bg-wash max-sm:gap-2", e.deleted && "struck text-muted-foreground", e.leaving && "row-out")}>
                     <span className="flex min-w-0 flex-1 flex-col items-start">
                       <span className="max-w-full truncate font-medium">
                         <span className="strike">{e.name}</span>
@@ -782,7 +782,7 @@ export function EntryDialog({
               if (saved) setAdded((a) => a.map((x) => (x.id === saved.id ? { ...saved, key: x.key } : x)))
               else if (was) {
                 setAdded((a) => a.map((x) => (x.id === was.id ? { ...x, leaving: true } : x)))
-                setTimeout(() => setAdded((a) => a.filter((x) => x.id !== was.id)), 200)
+                setTimeout(() => setAdded((a) => a.filter((x) => x.id !== was.id)), 120)
               }
             }}
           />

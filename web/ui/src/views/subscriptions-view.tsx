@@ -482,7 +482,7 @@ export function SubscriptionsView({ month, setMonth, openId, due = 0 }: { month:
 
       {/* The line the Filter and Sort buttons open: the sort, then the filters. It unfolds and folds away. */}
       <div
-        className={cn("grid transition-[grid-template-rows,opacity,margin] duration-250 ease-[cubic-bezier(.32,.72,0,1)] motion-reduce:transition-none", lineOpen ? "mt-2.5 grid-rows-[1fr] opacity-100" : "mt-0 grid-rows-[0fr] opacity-0")}
+        className={cn("grid transition-[grid-template-rows,opacity,margin] duration-150 ease-[cubic-bezier(.32,.72,0,1)] motion-reduce:transition-none", lineOpen ? "mt-2.5 grid-rows-[1fr] opacity-100" : "mt-0 grid-rows-[0fr] opacity-0")}
         inert={!lineOpen}
       >
         <div className="min-h-0 overflow-hidden">

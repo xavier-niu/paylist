@@ -82,7 +82,7 @@ export function App() {
   const [menuShown, setMenuShown] = useState(false)
   useEffect(() => {
     if (menuOpen) return setMenuShown(true)
-    const id = setTimeout(() => setMenuShown(false), 200)
+    const id = setTimeout(() => setMenuShown(false), 150)
     return () => clearTimeout(id)
   }, [menuOpen])
   // Hiding the sidebar (from tablets up) is remembered on this browser.
@@ -474,11 +474,11 @@ export function App() {
         <aside
           inert={sideHidden}
           className={cn(
-            "sticky top-0 hidden h-dvh shrink-0 overflow-hidden bg-side transition-[width] duration-300 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none md:block",
+            "sticky top-0 hidden h-dvh shrink-0 overflow-hidden bg-side transition-[width] duration-200 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none md:block",
             sideHidden ? "w-0" : "w-[272px]",
           )}
         >
-          <div className={cn("h-full w-[272px] transition-[translate,opacity] duration-300 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none", sideHidden && "-translate-x-8 opacity-0")}>{sidebar}</div>
+          <div className={cn("h-full w-[272px] transition-[translate,opacity] duration-200 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none", sideHidden && "-translate-x-8 opacity-0")}>{sidebar}</div>
         </aside>
 
         {/* Phones: the same sidebar, slid in from the menu button */}
@@ -487,12 +487,12 @@ export function App() {
             <button
               type="button"
               aria-label={t("Close the menu")}
-              className={cn("absolute inset-0 bg-black/30 duration-200", menuOpen ? "animate-in fade-in-0" : "animate-out fade-out-0 fill-mode-forwards")}
+              className={cn("absolute inset-0 bg-black/30 duration-150", menuOpen ? "animate-in fade-in-0" : "animate-out fade-out-0 fill-mode-forwards")}
               onClick={go}
             />
             <aside
               className={cn(
-                "absolute inset-y-0 left-0 w-[284px] bg-side pt-[env(safe-area-inset-top,0px)] shadow-xl duration-200 ease-out",
+                "absolute inset-y-0 left-0 w-[284px] bg-side pt-[env(safe-area-inset-top,0px)] shadow-xl duration-150 ease-out",
                 menuOpen ? "animate-in slide-in-from-left" : "animate-out slide-out-to-left fill-mode-forwards",
               )}
             >
@@ -505,7 +505,7 @@ export function App() {
           {/* The top bar: on phones always; from tablets up only while the sidebar is hidden, to bring it back. */}
           <header
             className={cn(
-              "sticky top-0 z-30 flex h-12 items-center gap-2 overflow-hidden border-b border-rule bg-paper px-3 transition-[height,visibility] duration-300 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none",
+              "sticky top-0 z-30 flex h-12 items-center gap-2 overflow-hidden border-b border-rule bg-paper px-3 transition-[height,visibility] duration-200 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none",
               !sideHidden && "md:invisible md:h-0 md:border-b-0",
             )}
           >

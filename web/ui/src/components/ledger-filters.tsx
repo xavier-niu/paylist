@@ -129,7 +129,7 @@ export function ToolbarToggle({ icon: Icon, label, count, on, active, onClick }:
       className={cn("pill group/tt relative !gap-0 !px-2", (on || active) && "!bg-wash !shadow-none", active && "text-blue")}
     >
       <Icon />
-      <span className="max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-[max-width,opacity,margin] duration-200 ease-[cubic-bezier(.32,.72,0,1)] group-hover/tt:ml-1.5 group-hover/tt:max-w-24 group-hover/tt:opacity-100 group-hover/tt:delay-75 group-focus-visible/tt:ml-1.5 group-focus-visible/tt:max-w-24 group-focus-visible/tt:opacity-100 motion-reduce:transition-none">
+      <span className="max-w-0 overflow-hidden whitespace-nowrap opacity-0 transition-[max-width,opacity,margin] duration-150 ease-[cubic-bezier(.32,.72,0,1)] group-hover/tt:ml-1.5 group-hover/tt:max-w-24 group-hover/tt:opacity-100 group-hover/tt:delay-75 group-focus-visible/tt:ml-1.5 group-focus-visible/tt:max-w-24 group-focus-visible/tt:opacity-100 motion-reduce:transition-none">
         {label}
       </span>
       {!!count && (
@@ -154,14 +154,14 @@ export function ToolbarSearch({ id, value, onChange }: { id?: string; value: str
         data-open={value !== "" || undefined}
         className={cn(
           "group/search flex h-8 w-8 shrink-0 cursor-text items-center overflow-hidden rounded-full bg-sheet pl-2 text-ink-2",
-          "shadow-[inset_0_0_0_1px_var(--rule-2)] transition-[width,background-color,box-shadow,color] duration-200 ease-[cubic-bezier(.32,.72,0,1)]",
-          "hover:w-52 hover:bg-wash hover:text-ink hover:shadow-[inset_0_0_0_1px_transparent] hover:delay-100 hover:duration-300",
-          "focus-within:w-52 focus-within:bg-sheet focus-within:text-ink focus-within:shadow-[inset_0_0_0_1.5px_var(--ink)] focus-within:delay-0 focus-within:duration-300",
+          "shadow-[inset_0_0_0_1px_var(--rule-2)] transition-[width,background-color,box-shadow,color] duration-150 ease-[cubic-bezier(.32,.72,0,1)]",
+          "hover:w-52 hover:bg-wash hover:text-ink hover:shadow-[inset_0_0_0_1px_transparent] hover:delay-75",
+          "focus-within:w-52 focus-within:bg-sheet focus-within:text-ink focus-within:shadow-[inset_0_0_0_1.5px_var(--ink)] focus-within:delay-0",
           "data-open:w-52 data-open:bg-wash data-open:shadow-[inset_0_0_0_1px_transparent]",
           "motion-reduce:transition-none",
         )}
       >
-        <SearchIcon aria-hidden="true" className="size-4 shrink-0 transition-transform duration-300 ease-[cubic-bezier(.32,.72,0,1)] group-hover/search:scale-90 group-focus-within/search:scale-90" />
+        <SearchIcon aria-hidden="true" className="size-4 shrink-0 transition-transform duration-150 ease-[cubic-bezier(.32,.72,0,1)] group-hover/search:scale-90 group-focus-within/search:scale-90" />
         <input
           id={id}
           value={value}
@@ -172,8 +172,8 @@ export function ToolbarSearch({ id, value, onChange }: { id?: string; value: str
           className={cn(
             "ml-2 h-full w-full min-w-0 bg-transparent pr-3 text-[14px] text-ink outline-none placeholder:text-ink-2",
             "-translate-x-1.5 opacity-0 transition-[opacity,transform] duration-150 ease-out",
-            "group-hover/search:translate-x-0 group-hover/search:opacity-100 group-hover/search:delay-200 group-hover/search:duration-300",
-            "group-focus-within/search:translate-x-0 group-focus-within/search:opacity-100 group-focus-within/search:delay-100 group-focus-within/search:duration-300",
+            "group-hover/search:translate-x-0 group-hover/search:opacity-100 group-hover/search:delay-100",
+            "group-focus-within/search:translate-x-0 group-focus-within/search:opacity-100 group-focus-within/search:delay-0",
             "group-data-open/search:translate-x-0 group-data-open/search:opacity-100",
             "motion-reduce:transition-none",
           )}
